@@ -83,13 +83,8 @@ async function main() {
   say(`tool       ${named.key}  (declared)`);
 
   const policy = await getPolicy(agent.client, agent.did);
-  say(`policy     version ${policy.version ?? '?'}, protocol ${policy.specVersion ?? '0.3'}`);
-  if (policy.specVersion !== '0.4') {
-    say('');
-    say('NEXT: this agent is under the old policy. In the dashboard, Policy → step 2 "Move your agents",');
-    say('      select this agent, move it to the new policy, then run this again.');
-    return;
-  }
+  // v0.4 §15.7.1 — one policy, with no protocol version: nobody moves an agent to it.
+  say(`policy     version ${policy.version ?? '?'}`);
   const access = (policy.tools ?? []).find((t) => t.key === named.key)?.access ?? `default (${policy.default ?? '?'})`;
   say(`access     ${access}`);
 

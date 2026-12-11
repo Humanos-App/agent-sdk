@@ -86,8 +86,8 @@ export class McpGuardVerifier implements GuardVerifier {
   }
 
   /**
-   * v0.4 §15.7 — the version marker of the policy the agent's calls are decided under, from `get_policy`: asked by the
-   * guard only when Humanos holds the agent's key, where it has no challenge to read it from.
+   * `"0.3"` where the connector still decides calls the v0.3 way and says so in `get_policy`; nothing otherwise. Asked
+   * by the guard only when Humanos holds the agent's key, where it has no challenge to read.
    */
   async policyVersion(input: { agentDid: string }): Promise<string | undefined> {
     return (await getPolicy(this.client, input.agentDid)).specVersion;
@@ -151,7 +151,7 @@ export type ToolAccess = 'allow' | 'rules' | 'mandate' | 'deny' | 'not_set';
 /** `get_policy`'s answer: the organization's policy as the agent's own calls meet it, for the tools it declared. */
 export interface AgentPolicy {
   agent: string;
-  /** v0.4 §15.7 — `"0.4"` when the organization's policy is one of limits per tool; absent for v0.3. */
+  /** Not the protocol's (v0.4 §15.7: a policy has no marker). `"0.3"` from a connector that decides the v0.3 way. */
   specVersion?: string;
   /** A refusal every call meets whatever the tool (`actor_suspended`, …); absent when the agent may act. */
   standing?: string;
@@ -283,9 +283,9 @@ export function policyMandates(client: ViaMcpClient, agentDid: string, opts: Pol
       // Under a v0.4 policy a tool is its key: two services may each have a tool of one name.
       const entries = policy.tools.filter((t) => (t.key !== undefined && call.key !== undefined ? t.key === call.key : t.tool === call.tool));
       const delegated = entries.find((t) => t.access === 'mandate');
-      // Under a v0.4 policy a held mandate that lists the tool is presented at once: one presented for a tool the
+      // A held v0.4 mandate that lists the tool is presented at once: one presented for a tool the
       // policy settles itself is never loaded (v0.4 §15.4), and waiting for the refusal would cost a round trip.
-      const listed = policy.specVersion === '0.4' && call.key !== undefined && held.some((h) => mandateCoverage(h, call.tool, [], call.key) > 0);
+      const listed = call.key !== undefined && held.some((h) => (h.mandate as { specVersion?: string }).specVersion === '0.4' && mandateCoverage(h, call.tool, [], call.key) > 0);
       if (!delegated && !retry && !listed) return undefined;
       const preferred = [...(retry?.under ?? []).map((u) => u.id), ...(delegated?.mandateControls ?? []).map((c) => c.id)];
       const candidates = retry?.refused ? held.filter((h) => h.mandate.id !== retry.refused) : held;

@@ -85,7 +85,7 @@ describe('createTestVerifier', () => {
   it('answers a challenge as §16.11 does: its life in seconds, from iat, naming no policy when it has none', async () => {
     const { t } = await setup();
     const grant = grantOf(await t.verifier.challenge({ agentDid: AGENT, mandateId: t.mandate.id }));
-    expect(grant).toEqual({ nonce: expect.any(String), aud: 'did:web:verifier.test', ttl: 60, iat: expect.any(Number) });
+    expect(grant).toEqual({ nonce: expect.any(String), aud: 'did:web:verifier.test', ttl: 60, iat: expect.any(Number), specVersion: '0.3' });
     expect(Math.abs(grant.iat - Date.now() / 1000)).toBeLessThan(5);
   });
 

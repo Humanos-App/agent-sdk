@@ -24,8 +24,10 @@ function recorder(script: (input: VerifyInput, n: number) => VerifyOutcome, opts
       if (opts.refused) return { refused: opts.refused };
       const nonce = `n-${++issued}`;
       nonces.add(nonce);
-      return { nonce, aud: 'did:web:humanos.tech:org:test', ttl: 60, iat: 1_757_160_000, ...(policy ? { policy } : {}) };
+      return { nonce, aud: 'did:web:humanos.tech:org:test', ttl: 60, iat: 1_757_160_000, ...(policy ? { policy } : {}), specVersion: '0.3' };
     },
+    // This file is the v0.3 way of writing a call; `limits-guard.spec.ts` is v0.4's.
+    policyVersion: () => '0.3',
     verify: (input) => {
       verified.push(input);
       if (!input.pop) return { decision: 'deny', reason: 'pop_missing', evaluations: [] };
@@ -308,8 +310,9 @@ describe('ViaGuard with no agentKey — Humanos holds the key (v0.3 §16.14)', (
     const verifier: GuardVerifier = {
       challenge: (input) => {
         challenged.push(input);
-        return { nonce: 'n', aud: 'did:web:humanos.tech:org:test', ttl: 60, iat: 1_757_160_000, policy: POLICY };
+        return { nonce: 'n', aud: 'did:web:humanos.tech:org:test', ttl: 60, iat: 1_757_160_000, policy: POLICY, specVersion: '0.3' };
       },
+      policyVersion: () => '0.3',
       verify: (input) => {
         verified.push(input);
         return script(input);

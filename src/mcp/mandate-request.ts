@@ -8,8 +8,15 @@
  */
 import type { ViaMcpClient } from './client.js';
 import { McpVerifierError } from './guard-verifier.js';
-import { buildRule, nameOnlyHash, toolDefinitionHash } from '../sdk.js';
-import type { LimitCondition, LimitRule, MandateTool } from '../sdk.js';
+import { nameOnlyHash, toolDefinitionHash } from '../sdk.js';
+import type { LimitCondition, RequestedRule } from '../sdk.js';
+
+/** v0.4 §15.2 — one tool in a mandate request: the hash of its definition, and its limits as conditions. */
+export interface RequestedTool {
+  hash: string;
+  version?: number;
+  rules: RequestedRule[];
+}
 import type { GuardTool } from '../types.js';
 
 /** A limit a person sets on a mandate under a control, as `get_action` describes it. */
@@ -80,9 +87,9 @@ export type MandateRequestInput =
       /** How many calls it is good for. Required: a person never approves an unlimited number by an omission. */
       maxExecutions: number;
       /** The tools it covers, by their key in the policy, each with its limits. */
-      tools: Record<string, MandateTool>;
+      tools: Record<string, RequestedTool>;
       /** Limits on every tool it covers, over the agent and its accreditation. */
-      rules?: LimitRule[];
+      rules?: RequestedRule[];
       /** The label the person sees. */
       name?: string;
     });
@@ -90,15 +97,18 @@ export type MandateRequestInput =
 /**
  * v0.4 §15.2, §15.4 — one tool's part of a mandate request: its key, the hash of its definition as the agent holds
  * it, and one rule per limit asked for. In a mandate every limit must hold, so each is a rule of its own: a request
- * cannot write a limit with a way around it. A tool known by name only (§13.0) takes no limit on an input.
+ * cannot write a limit with a way around it. A rule is its conditions and nothing else: Humanos generates what runs
+ * from them (§15.4), and an expression in a request is not read. A tool known by name only (§13.0) takes no limit on an input.
  *
  * `toolLimits(tool, [{ left: 'amount', operator: '<=', value: 120 }, { left: 'order', operator: '==', value: '1182' }])`
  */
-export function toolLimits(tool: GuardTool, limits: LimitCondition[] = []): Record<string, MandateTool> {
+export function toolLimits(tool: GuardTool, limits: LimitCondition[] = []): Record<string, RequestedTool> {
   const hash = tool.definition ? toolDefinitionHash(tool.definition) : nameOnlyHash(tool.key);
   if (!hash) throw new TypeError(`via: ${JSON.stringify(tool.key)} names no one tool`);
-  return { [tool.key]: { hash, rules: limits.map((limit) => buildRule([limit], tool.definition?.inputSchema)) } };
+  return { [tool.key]: { hash, rules: limits.map((limit) => ({ conditions: [limit] })) } };
 }
+
+const conditionsOnly = (rule: RequestedRule): RequestedRule => ({ conditions: rule.conditions });
 
 /** What `request_mandate` answers: the mandate, still pending, and the card to show the person. */
 export interface MandateRequested {
@@ -174,8 +184,9 @@ export function requestMandate(
       ...(contact ? { grantor: { contact } } : {}),
       description,
       maxExecutions,
-      tools,
-      ...(rules?.length ? { rules } : {}),
+      // §15.4 — a request carries each rule's conditions and nothing else: Humanos generates what runs from them.
+      tools: Object.fromEntries(Object.entries(tools).map(([key, t]) => [key, { ...t, rules: (t.rules ?? []).map(conditionsOnly) }])),
+      ...(rules?.length ? { rules: rules.map(conditionsOnly) } : {}),
       ...(name ? { name } : {}),
       ...(validUntil ? { validUntil: iso(validUntil) } : {}),
       ...(maxAttestationStaleness !== undefined ? { maxAttestationStaleness } : {}),

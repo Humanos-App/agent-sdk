@@ -266,11 +266,11 @@ describe('the connector under a v0.4 policy (limits per tool)', () => {
     expect(await new McpGuardVerifier(client).verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: {}, pop: 'p', toolHash: 'sha256-abc' })).toEqual(answer);
   });
 
-  // v0.4 §15.7: when Humanos holds the agent's key the guard has no challenge to read the version from.
-  it("policyVersion: reads the policy's version marker from get_policy", async () => {
-    const policy = { agent: AGENT, specVersion: '0.4', policy: { id: 'urn:via:policy:p', version: 2, default: 'deny' }, tools: [] };
+  // Not the protocol's: only a connector that still decides the v0.3 way says anything, and it says `0.3`.
+  it('policyVersion: hands back what get_policy says of how it decides, and nothing when it says nothing', async () => {
+    const policy = { agent: AGENT, specVersion: '0.3', policy: { id: 'urn:via:policy:p', version: 2, default: 'deny' }, tools: [] };
     const { client, calls } = fakeClient({ get_policy: json(policy) });
-    expect(await new McpGuardVerifier(client).policyVersion({ agentDid: AGENT })).toBe('0.4');
+    expect(await new McpGuardVerifier(client).policyVersion({ agentDid: AGENT })).toBe('0.3');
     expect(calls).toEqual([{ name: 'get_policy', args: { agentDid: AGENT } }]);
     const { client: v03 } = fakeClient({ get_policy: json({ ...policy, specVersion: undefined }) });
     expect(await new McpGuardVerifier(v03).policyVersion({ agentDid: AGENT })).toBeUndefined();
@@ -285,7 +285,7 @@ describe('the connector under a v0.4 policy (limits per tool)', () => {
   });
 
   it('policyMandates: presents a held v0.4 mandate that lists the tool at once, with no refusal first', async () => {
-    const policy: AgentPolicy = { agent: AGENT, specVersion: '0.4', policy: { id: 'urn:via:policy:p', version: 2, default: 'deny' }, tools: [] };
+    const policy: AgentPolicy = { agent: AGENT, policy: { id: 'urn:via:policy:p', version: 2, default: 'deny' }, tools: [] };
     const { client } = fakeClient({ get_policy: json(policy), get_mandate: json([{ mandate: v04('m-refund', [KEY]).mandate, action: null }]) });
     const source = policyMandates(client, AGENT);
     expect((await source.mandateFor({ tool: 'create_refund', params: { amount: 5 }, key: KEY }))?.mandate.id).toBe('m-refund');

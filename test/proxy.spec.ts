@@ -133,7 +133,7 @@ function humanos(held: StandinMandate[] = [SLACK_MANDATE, GMAIL_MANDATE], policy
         });
       }
       // Every organization has a policy (v0 at the least): every challenge names it.
-      if (name === 'challenge') return answer({ nonce: `n-${++n}`, aud: 'did:web:org', ttl: 60, iat: 1_757_160_000, policy: POLICY_URN });
+      if (name === 'challenge') return answer({ nonce: `n-${++n}`, aud: 'did:web:org', ttl: 60, iat: 1_757_160_000, policy: POLICY_URN, specVersion: '0.3' });
       if (name === 'report_outcome') { reported.push(args); return answer({ recorded: { id: `urn:via:event:o-${reported.length}` } }); }
       if (name === 'verify') {
         verified.push(args);

@@ -127,8 +127,10 @@ export function createTestVerifier(opts: TestVerifierOptions): {
     challenge: () => {
       const nonce = randomUUID();
       nonces.add(nonce);
-      return { nonce, aud: 'did:web:verifier.test', ttl: 60, iat: Math.floor(Date.now() / 1000), ...(opts.policy ? { policy: TEST_POLICY } : {}) };
+      return { nonce, aud: 'did:web:verifier.test', ttl: 60, iat: Math.floor(Date.now() / 1000), ...(opts.policy ? { policy: TEST_POLICY } : {}), specVersion: '0.3' };
     },
+    // This double decides the v0.3 way (rules of an action), and says so: the guard writes a call for it that way.
+    policyVersion: () => '0.3',
     verify: async ({ tool, params, pop, ...authority }) => {
       const answer = (o: Omit<VerifyOutcome, 'decisionEventId'>) => record(tool, authority.mandateId, { ...o, decisionEventId: eventId() });
       if (!(await popOk(pop, authority, tool, params))) return answer({ decision: 'deny', reason: 'pop_invalid', evaluations: [] });
@@ -167,6 +169,7 @@ export function createTestVerifier(opts: TestVerifierOptions): {
 import {
   buildLimitsMandate,
   generateEd25519Key,
+  limitsFromRequest,
   parseToolKey,
   policyDigest,
   stampMandate,
@@ -174,15 +177,16 @@ import {
   type BoundKey,
   type LimitsPolicy,
   type MandateLimits,
+  type MandateLimitsRequest,
   type SemanticReviewInput,
   type SemanticReviewVerdict,
   type ToolDefinition,
 } from '@humanos-ai/via-sdk';
 
-export type { LimitsPolicy, MandateLimits, ToolDefinition };
+export type { LimitsPolicy, MandateLimits, MandateLimitsRequest, ToolDefinition };
 
 export interface LimitsTestVerifierOptions {
-  /** The organization's policy, of v0.4's shape (`specVersion: "0.4"`). */
+  /** The organization's policy: limits per tool (v0.4 §15.1). */
   policy: LimitsPolicy;
   /** Each tool's definition on record, by its key in the policy (`server/name`). */
   definitions: Record<string, ToolDefinition>;
@@ -204,11 +208,12 @@ export const TEST_GRANTOR = 'did:web:humanos.test:user:grantor';
  * definition; the policy's rules; a mandate with its own rules, signed and loaded as a platform would; the reviewer.
  * So what an agent is refused here, with which code, is what a conforming platform refuses.
  *
- * `grant` issues a mandate as a person would have accepted it, and returns it for the guard's `mandates` source.
+ * `grant` issues a mandate as a person would have accepted it, from the limits as a request writes them (each rule
+ * its conditions: `toolLimits`), and returns it for the guard's `mandates` source.
  */
 export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
   verifier: GuardVerifier;
-  grant: (limits: MandateLimits, grantor?: string) => ViaMandateCredential;
+  grant: (limits: MandateLimitsRequest, grantor?: string) => ViaMandateCredential;
   decisions: TestDecision[];
   outcomes: TestOutcome[];
 } {
@@ -228,17 +233,16 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
     challenge: () => {
       const nonce = randomUUID();
       nonces.add(nonce);
-      return { nonce, aud: VERIFIER, ttl: 60, iat: Math.floor(Date.now() / 1000), policy: opts.policy.$id, specVersion: '0.4' };
+      return { nonce, aud: VERIFIER, ttl: 60, iat: Math.floor(Date.now() / 1000), policy: opts.policy.$id };
     },
-    policyVersion: () => '0.4',
     verify: async ({ agentDid, tool, params, pop, toolHash, mandateId, policy }) => {
       if (!pop) throw new Error(NO_POP);
       const result = await verifyLimitsCall(
         { agentDid, pop, tool, params, toolHash: toolHash as string, ...(mandateId ? { mandateId } : { policy }) },
         {
           verifier: { did: VERIFIER },
-          // The test agent is under v0.4 (§15.7.1): this verifier holds a policy of v0.4 alone.
-          agentVersion: '0.4',
+          // §15.5 — the people a test grants as are members.
+          isMember: () => true,
           resolvePublicKey: () => stamp.publicKey,
           candidates: [bound],
           policy: version,
@@ -277,7 +281,9 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
     },
   };
 
-  const grant = (limits: MandateLimits, grantor: string = TEST_GRANTOR): ViaMandateCredential => {
+  // As a platform does (v0.4 §15.4): the request's rules are conditions, and what runs is generated from them here.
+  const grant = (request: MandateLimitsRequest, grantor: string = TEST_GRANTOR): ViaMandateCredential => {
+    const limits = limitsFromRequest(request, { definition });
     const mandate = stampMandate(
       buildLimitsMandate(
         { subjectOrg: VERIFIER, grantor, authorizedDIDs: [VERIFIER], authorizedAgents: [bound], limits, reviewed: 'unavailable', validFrom: new Date(Date.now() - 1000).toISOString() },

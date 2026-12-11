@@ -352,29 +352,23 @@ export class ViaGuard {
    * without a mandate (v0.3 §21.4). When Humanos holds the agent's key, the call names only the mandate: Humanos
    * challenges, names the policy and signs for the agent itself.
    *
-   * The challenge says which version the policy is (v0.4 §15.7), and the call is written for it. Under v0.3 the
-   * params carry the tool's name. Under v0.4 the call names the tool by its key, carries its own inputs alone and the
-   * hash of the definition it was made from, and its proof covers that hash (§15.3).
+   * v0.4 §15.3 — the call names the tool by its key, carries its own inputs alone and the hash of the definition it
+   * was made from, and its proof covers that hash.
    */
   private async present(call: { tool: string; args: Record<string, unknown>; named?: GuardTool }, mandateId?: string, audience?: string): Promise<VerifyOutcome> {
-    const outcome = await this.presentOnce(call, mandateId, audience);
-    // v0.4 §15.7.1 — the organization moved the agent since the version was read: the refusal names the version it is
-    // under now. What the guard remembered is replaced by it and the call is made again that way, once: a second
-    // refusal is the answer, so a verifier that keeps refusing is never asked in a loop.
-    const expected = outcome.decision === 'deny' && outcome.reason === 'spec_version_mismatch' ? outcome.expected : undefined;
-    if (expected !== '0.3' && expected !== '0.4') return outcome;
-    this.versionKnown = { at: (this.opts.now?.() ?? new Date()).getTime(), version: expected === '0.4' ? '0.4' : undefined };
-    return this.presentOnce(call, mandateId, audience, expected);
+    return this.presentOnce(call, mandateId, audience);
   }
 
-  /** One challenge and one `verify`. `under` is the version a refusal named: the call is written for it, whatever was remembered. */
-  private async presentOnce(call: { tool: string; args: Record<string, unknown>; named?: GuardTool }, mandateId?: string, audience?: string, under?: '0.3' | '0.4'): Promise<VerifyOutcome> {
+  /** One challenge and one `verify`. */
+  private async presentOnce(call: { tool: string; args: Record<string, unknown>; named?: GuardTool }, mandateId?: string, audience?: string): Promise<VerifyOutcome> {
     const { verifier, agentDid, agentKey } = this.opts;
     const sent = { ...(audience ? { audience } : {}), now: this.opts.now?.() };
     const ch = agentKey ? await verifier.challenge({ agentDid, ...(mandateId ? { mandateId } : {}) }) : undefined;
-    // With a key the challenge says the version; when Humanos holds the key, the verifier is asked, where it can say.
-    const stated = under ?? (ch && !('refused' in ch) ? (ch.specVersion ?? '0.3') : agentKey ? undefined : ((await this.policyVersion()) ?? '0.3'));
-    const limits = stated === '0.4';
+    // v0.4 §15.7.1 — one way to write a call: the tool by its key, its own inputs, the hash of its definition. No
+    // policy has a version and no agent is under one. `"0.3"` is said only by a verifier that still decides the old
+    // way (this SDK's v0.3 test double): with a key in its challenge, without one where the verifier can be asked.
+    const stated = ch && !('refused' in ch) ? ch.specVersion : agentKey ? undefined : await this.policyVersion();
+    const limits = stated !== '0.3';
     const tool = limits ? (call.named?.key ?? call.tool) : call.tool;
     const params = limits ? call.args : { ...call.args, tool: call.tool };
     // A tool the guard was not given names no definition, and the verifier refuses it as one that changed.
@@ -393,9 +387,9 @@ export class ViaGuard {
   }
 
   /**
-   * When Humanos holds the agent's key it challenges itself, so the guard has no challenge to read the policy's
-   * version from. It asks the verifier, where the verifier can say, and keeps the answer a minute: a policy changes
-   * version when an organization moves, once. A verifier that cannot say, or fails, is read as v0.3, as before.
+   * When Humanos holds the agent's key it challenges itself, so the guard has no challenge to read. It asks the
+   * verifier, where the verifier can say, and keeps the answer a minute. Only `"0.3"` changes anything: a verifier
+   * that cannot say, or fails, is called the one way v0.4 has (§15.7.1).
    */
   private versionKnown?: { at: number; version: string | undefined };
   private async policyVersion(): Promise<string | undefined> {

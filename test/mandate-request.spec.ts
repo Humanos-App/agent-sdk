@@ -105,10 +105,11 @@ describe('getAction, requestMandate, mandateStatus: the connector calls, typed',
           tools: {
             'stripe/create_refund': {
               hash: toolDefinitionHash(refund),
-              rules: [{ conditions: [{ left: 'amount', operator: '<=', value: 120 }], expression: '"amount" in params && params.amount <= 120.0' }],
+              rules: [{ conditions: [{ left: 'amount', operator: '<=', value: 120 }] }],
             },
           },
-          rules: [{ conditions: [{ left: 'agent.binding', operator: '==', value: 'attested' }], expression: '"binding" in agent && agent.binding == "attested"' }],
+          // Built with `buildRule`, which also writes an expression: the request sends the conditions alone.
+          rules: [{ conditions: [{ left: 'agent.binding', operator: '==', value: 'attested' }] }],
           name: 'Refund 1182',
           validUntil: '2026-12-01T00:00:00.000Z',
           maxAttestationStaleness: 3600,

@@ -13,11 +13,6 @@ export type Evaluation = RuleEvaluation | LimitEvaluation;
 export interface VerifyOutcome {
   decision: 'allow' | 'deny';
   reason?: string;
-  /**
-   * v0.4 §15.7.1 — with `spec_version_mismatch`: the protocol version the agent is under, which the call was not made
-   * for. The guard makes the call again that way, once.
-   */
-  expected?: string;
   /** v0.4 §15.3 — `false` when the call was decided against the definition on record, the host proving none. */
   toolProven?: false;
   /** Each rule's result. Under a v0.4 policy a rule has no name: its result names its document, tool and position. */
@@ -100,8 +95,9 @@ export interface ChallengeGrant {
   iat: number;
   policy?: string;
   /**
-   * v0.4 §15.7 — the policy's version marker: `"0.4"` for a policy of limits per tool. The guard reads it before it
-   * signs: under one, a call carries the tool's own inputs and the hash of its definition, under its proof. Absent: v0.3.
+   * Not the protocol's: a policy has no version marker (v0.4 §15.7). Only `"0.3"` is read, from a verifier that still
+   * decides calls the v0.3 way (this SDK's v0.3 test double): the call then carries the tool's name in its params
+   * and no definition hash. Absent, or anything else: the one way v0.4 writes a call.
    */
   specVersion?: string;
 }
@@ -154,9 +150,8 @@ export interface GuardVerifier {
   challenge(input: { agentDid: string; mandateId?: string }): ChallengeGrant | { refused: string } | Promise<ChallengeGrant | { refused: string }>;
   verify(input: VerifyInput): VerifyOutcome | Promise<VerifyOutcome>;
   /**
-   * v0.4 §15.7 — the version marker of the policy the agent's calls are decided under: `"0.4"`, or nothing for v0.3.
-   * Asked only when Humanos holds the agent's key, where the guard has no challenge to read it from. A verifier
-   * without it is read as v0.3.
+   * `"0.3"` from a verifier that still decides calls the v0.3 way, as {@link ChallengeGrant.specVersion}; nothing
+   * otherwise. Asked only when Humanos holds the agent's key, where the guard has no challenge to read it from.
    */
   policyVersion?(input: { agentDid: string }): string | undefined | Promise<string | undefined>;
   reportOutcome(input: ReportOutcomeInput): Promise<{ recorded: unknown } | { rejected: string }> | { recorded: unknown } | { rejected: string };
