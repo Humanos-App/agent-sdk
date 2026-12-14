@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { softwareKey } from '../src/key-provider.js';
 import { evaluateRules, unwrapUserParamValues } from '../src/sdk.js';
@@ -450,7 +451,7 @@ describe('mandate selection and parameter declaration', () => {
 
 describe('upstream over stdio', () => {
   it('spawns the server, completes the handshake, lists and calls', async () => {
-    const u = await connectUpstream({ service: 'Echo', command: process.execPath, args: [new URL('./fixtures/stdio-standin.mjs', import.meta.url).pathname] });
+    const u = await connectUpstream({ service: 'Echo', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/stdio-standin.mjs', import.meta.url))] });
     const tools = await u.listTools();
     expect(tools.map((t) => t.name)).toEqual(['echo']);
     expect(tools[0]!.annotations).toEqual({ readOnlyHint: true });
@@ -461,7 +462,7 @@ describe('upstream over stdio', () => {
 
 describe('upstream over stdio: the server behind it', () => {
   it('knows the server it reached by its command name, never its arguments', async () => {
-    const u = await connectUpstream({ service: 'Echo', command: process.execPath, args: [new URL('./fixtures/stdio-standin.mjs', import.meta.url).pathname] });
+    const u = await connectUpstream({ service: 'Echo', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/stdio-standin.mjs', import.meta.url))] });
     expect(u.server).toEqual({ transport: 'stdio', host: basename(process.execPath), name: 'standin', version: '0' });
     await u.close();
   });
