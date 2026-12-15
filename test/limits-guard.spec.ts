@@ -165,6 +165,16 @@ describe('asking a person for a mandate under a v0.4 policy', () => {
     expect(sent[1]!.args).toMatchObject({ grantor: { contact: 'ana@example.com' } });
   });
 
+  // v0.4 §15.6: where a limit sent the call to a person, the approval asked for is of that call and no other.
+  it('asks for the approval of one exact call by sending the call itself, with no tools and no number of uses', async () => {
+    const { requestMandate } = await import('../src/mcp/mandate-request.js');
+    const sent: Record<string, unknown>[] = [];
+    const client = { callTool: async (_name: string, args: Record<string, unknown> = {}) => (sent.push(args), { text: JSON.stringify({ mandateId: 'm1', status: 'PENDING' }), isError: false }) };
+    const call = { tool: 'stripe/create_refund', params: { amount: 600, order: '1182' } };
+    await requestMandate(client as never, AGENT, { kind: 'limits', description: 'Refund 600 EUR of order 1182', call });
+    expect(sent[0]).toEqual({ kind: 'limits', did: AGENT, description: 'Refund 600 EUR of order 1182', call });
+  });
+
   // What the guard is refused with is what a request is built from, and the mandate it yields is what a call presents.
   it('goes from a refusal to a request to a call that runs', async () => {
     const { toolLimits } = await import('../src/mcp/mandate-request.js');

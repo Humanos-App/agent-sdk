@@ -92,6 +92,21 @@ export type MandateRequestInput =
       rules?: RequestedRule[];
       /** The label the person sees. */
       name?: string;
+    })
+  /**
+   * v0.4 §15.6 — the approval of one exact call, after `verify` answered `mandate_required` for it: the tool by its
+   * key and the inputs it would be called with. Humanos pins every input and makes it good for one call. Where a
+   * limit sent the call to a person, this is the only request that lifts it (`exact_call_required` otherwise).
+   */
+  | (Omit<RequestBounds, 'contact' | 'maxExecutions' | 'description'> & {
+      kind: 'limits';
+      contact?: string;
+      /** What the person is asked to allow, in plain words. */
+      description: string;
+      /** The call to approve: the tool's key in the policy, and its inputs as they will be sent. */
+      call: { tool: string; params: Record<string, unknown> };
+      /** The label the person sees. */
+      name?: string;
     });
 
 /**
@@ -176,6 +191,20 @@ export function requestMandate(
   input: MandateRequestInput,
   now: () => Date = () => new Date(),
 ): Promise<MandateRequested> {
+  if (input.kind === 'limits' && 'call' in input) {
+    const { contact, validUntil, maxAttestationStaleness, description, name } = input;
+    return call<MandateRequested>(client, 'request_mandate', {
+      kind: 'limits',
+      did,
+      ...(contact ? { grantor: { contact } } : {}),
+      description,
+      // §15.6 — the call itself, in place of tools and a number of uses: Humanos writes the limits from it.
+      call: { tool: input.call.tool, params: input.call.params },
+      ...(name ? { name } : {}),
+      ...(validUntil ? { validUntil: iso(validUntil) } : {}),
+      ...(maxAttestationStaleness !== undefined ? { maxAttestationStaleness } : {}),
+    });
+  }
   if (input.kind === 'limits') {
     const { contact, validUntil, maxAttestationStaleness, description, maxExecutions, tools, rules, name } = input;
     return call<MandateRequested>(client, 'request_mandate', {
