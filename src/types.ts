@@ -50,7 +50,9 @@ export interface VerifyOutcome {
    * tool in the policy.
    */
   tool?: string;
-  grantors?: string[] | 'any';
+  /** v0.4 §15.5.3 — whose approval the tool asks: the person the agent works for, or members the policy names. */
+  consent?: 'session' | 'person';
+  approvers?: string[];
   /** v0.4 §15.8, §14.5 — with `param_undeclared` and `token_unfilled`: the input, as a path. */
   input?: string;
   /** v0.4 — in words, where a code alone would mislead; with `token_unfilled`, the reason the model reads. */
@@ -164,8 +166,8 @@ export interface GuardVerifier {
 export type MandateRequestHint =
   | { kind: 'guardrail'; actionIds: string[] }
   | { kind: 'authorization'; maxExecutions: 1 }
-  /** v0.4 §15.8 — under a v0.4 policy: a mandate that lists this tool, from one of these people. */
-  | { kind: 'limits'; tool: string; grantors: string[] | 'any' };
+  /** v0.4 §15.8, §15.5.3 — a mandate that lists this tool, from the person served (`consent`) or one of `approvers`. */
+  | { kind: 'limits'; tool: string; consent?: 'session' | 'person'; approvers?: string[] };
 
 /**
  * v0.4 §15.3 — a tool as the guard names it under a v0.4 policy: its key in the policy (`server/name`), and its

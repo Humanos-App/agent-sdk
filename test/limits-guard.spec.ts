@@ -28,9 +28,9 @@ const policy = (): LimitsPolicy => ({
   version: 2,
   default: 'deny',
   tools: {
-    'stripe/create_refund': { effect: 'mandate', hash: toolDefinitionHash(REFUND), rules: [buildRule([{ left: 'amount', operator: '<=', value: 5000 }], REFUND.inputSchema)], grantors: [TEST_GRANTOR] },
+    'stripe/create_refund': { effect: 'mandate', hash: toolDefinitionHash(REFUND), rules: [buildRule([{ left: 'amount', operator: '<=', value: 5000 }], REFUND.inputSchema)], approvers: [TEST_GRANTOR] },
     'stripe/list_refunds': { effect: 'allow', hash: toolDefinitionHash(LIST) },
-    [BASH]: { effect: 'mandate', nameOnly: true, hash: nameOnlyHash(BASH)!, grantors: 'any' },
+    [BASH]: { effect: 'mandate', nameOnly: true, hash: nameOnlyHash(BASH)!, approvers: [TEST_GRANTOR] },
   },
 });
 const limits = (tools: Record<string, { hash: string; rules: ReturnType<typeof buildRule>[] }>) => ({
@@ -67,7 +67,7 @@ describe('ViaGuard under a v0.4 policy (limits per tool)', () => {
   it('says what to ask a person for when the policy leaves the tool to one', async () => {
     const { guard } = await setup();
     const refused = await guard.check('create_refund', { amount: 100, order: '1182' });
-    expect(refused).toMatchObject({ decision: 'deny', proceed: false, reason: 'mandate_required', request: { kind: 'limits', tool: 'stripe/create_refund', grantors: [TEST_GRANTOR] } });
+    expect(refused).toMatchObject({ decision: 'deny', proceed: false, reason: 'mandate_required', request: { kind: 'limits', tool: 'stripe/create_refund', approvers: [TEST_GRANTOR] } });
     await expect(guard.call('create_refund', { amount: 100 }, () => 'x')).rejects.toBeInstanceOf(ViaDeniedError);
   });
 
@@ -112,7 +112,7 @@ describe('ViaGuard under a v0.4 policy (limits per tool)', () => {
   // v0.4 §13.0: a tool a hook knows by name only is asked for by its name, and decided whatever its inputs.
   it('presents a tool known by name only, as a hook knows it', async () => {
     const { t, guard, hold } = await setup();
-    expect(await guard.check('Bash', { command: 'ls' })).toMatchObject({ reason: 'mandate_required', request: { kind: 'limits', tool: BASH, grantors: 'any' } });
+    expect(await guard.check('Bash', { command: 'ls' })).toMatchObject({ reason: 'mandate_required', request: { kind: 'limits', tool: BASH, approvers: [TEST_GRANTOR] } });
     hold(t.grant({ description: { text: 'List the project files', lang: 'en', author: 'agent' }, maxExecutions: 1, tools: { [BASH]: { hash: nameOnlyHash(BASH)!, rules: [] } } }));
     expect((await guard.check('Bash', { command: 'ls -la', timeout: 5 })).decision).toBe('allow');
   });
@@ -170,7 +170,7 @@ describe('asking a person for a mandate under a v0.4 policy', () => {
     const { toolLimits } = await import('../src/mcp/mandate-request.js');
     const { t, guard, hold } = await setup();
     const refused = await guard.check('create_refund', { amount: 100, order: '1182' });
-    expect(refused.request).toEqual({ kind: 'limits', tool: 'stripe/create_refund', grantors: [TEST_GRANTOR] });
+    expect(refused.request).toEqual({ kind: 'limits', tool: 'stripe/create_refund', approvers: [TEST_GRANTOR] });
     const tools = toolLimits(TOOLS.create_refund!, [{ left: 'amount', operator: '<=', value: 120 }]);
     // The person accepts: the test verifier issues what a platform would.
     hold(t.grant({ description: { text: 'Refund order 1182, up to 120 EUR', lang: 'en', author: 'agent' }, maxExecutions: 1, tools }));

@@ -261,7 +261,7 @@ describe('the connector under a v0.4 policy (limits per tool)', () => {
   });
 
   it('verify: hands back what a v0.4 refusal names — the tool, who may grant it, the input, the words', async () => {
-    const answer = { decision: 'deny', reason: 'mandate_required', evaluations: [{ in: 'urn:via:policy:p#2', tool: KEY, rule: 0, result: 'pass' }], tool: KEY, grantors: ['did:web:humanos.tech:user:ana'], policyDigest: 'sha256-d' };
+    const answer = { decision: 'deny', reason: 'mandate_required', evaluations: [{ in: 'urn:via:policy:p#2', tool: KEY, rule: 0, result: 'pass' }], tool: KEY, approvers: ['did:web:humanos.tech:user:ana'], policyDigest: 'sha256-d' };
     const { client } = fakeClient({ verify: json(answer) });
     expect(await new McpGuardVerifier(client).verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: {}, pop: 'p', toolHash: 'sha256-abc' })).toEqual(answer);
   });

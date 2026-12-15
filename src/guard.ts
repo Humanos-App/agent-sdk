@@ -294,8 +294,9 @@ export class ViaGuard {
    * What to ask a person for: under a v0.4 policy the tool the refusal named and who may grant it; else the controls
    * it named (`under`), else what the source read of the policy.
    */
-  private async requestFor(tool: string, refused: Pick<VerifyOutcome, 'under' | 'tool' | 'grantors'>): Promise<MandateRequestHint | undefined> {
-    if (refused.tool && refused.grantors !== undefined) return { kind: 'limits', tool: refused.tool, grantors: refused.grantors };
+  private async requestFor(tool: string, refused: Pick<VerifyOutcome, 'under' | 'tool' | 'consent' | 'approvers'>): Promise<MandateRequestHint | undefined> {
+    if (refused.tool && refused.consent) return { kind: 'limits', tool: refused.tool, consent: refused.consent };
+    if (refused.tool && refused.approvers !== undefined) return { kind: 'limits', tool: refused.tool, approvers: refused.approvers };
     if (refused.under?.length) return { kind: 'guardrail', actionIds: refused.under.map((u) => u.id) };
     return this.opts.mandates?.requestFor?.(tool);
   }

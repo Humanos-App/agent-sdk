@@ -258,7 +258,7 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
       );
       const decisionEventId = `urn:uuid:${randomUUID()}`;
       decisions.push({ tool, decision: result.decision, ...(result.reason ? { reason: result.reason } : {}), eventId: decisionEventId, ...(result.credentialId ? { mandateId: result.credentialId } : {}) });
-      const { decision, reason, evaluations, policyDigest: digest, unset, grantors, input, detail, reviewed, context } = result;
+      const { decision, reason, evaluations, policyDigest: digest, unset, consent, approvers, input, detail, reviewed, context } = result;
       return {
         decision,
         evaluations,
@@ -267,7 +267,8 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
         ...(reason ? { reason } : {}),
         ...(unset ? { unset } : {}),
         ...(result.tool ? { tool: result.tool } : {}),
-        ...(grantors !== undefined ? { grantors } : {}),
+        ...(consent ? { consent } : {}),
+        ...(approvers !== undefined ? { approvers } : {}),
         ...(input ? { input } : {}),
         ...(detail ? { detail } : {}),
         ...(reviewed ? { reviewed } : {}),
