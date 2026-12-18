@@ -185,6 +185,10 @@ export class ViaGuard {
     if (opts.mandate && opts.mandates) {
       throw new TypeError('via: a guard presents one fixed `mandate` or chooses one per call from `mandates`, not both');
     }
+    // 11.2 — a verifier refuses any other version, so a guard is never built to present one.
+    if (opts.mandate && opts.mandate.specVersion !== '0.4') {
+      throw new TypeError('via: a fixed `mandate` is marked "0.4"; no verifier reads another version');
+    }
   }
 
   /**

@@ -309,7 +309,7 @@ describe('what the guard sends and signs under a v0.4 policy (v0.4 §15.3, §15.
       verify: (input) => (sent.push(input), { decision: 'allow', evaluations: [], decisionEvent: 'urn:via:event:d1' }),
       reportOutcome: (input) => (reported.push(input), { recorded: {} }),
     };
-    const mandate = { id: 'urn:via:credential:m1' } as never;
+    const mandate = { id: 'urn:via:credential:m1', specVersion: '0.4' } as never;
     const guard = new ViaGuard({ agentKey, agentDid: AGENT, verifier, mandate, tools: () => ({ key: 'stripe/create_refund', definition: OLD }) });
     const out = await guard.call('create_refund', { amount: 120 }, () => 'ok');
 

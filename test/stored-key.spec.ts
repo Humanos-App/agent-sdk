@@ -38,7 +38,7 @@ describe('storedSoftwareKey — a key that survives the process', () => {
     const f = file();
     await storedSoftwareKey(f);
     const key = await storedSoftwareKey(f);
-    const mandate = { id: 'urn:uuid:stored-key-mandate' } as ViaMandateCredential;
+    const mandate = { id: 'urn:uuid:stored-key-mandate', specVersion: '0.4' } as ViaMandateCredential;
     const t = policyVerifier({ agentKey: key, tools: { ping: 'mandate' }, mandates: [mandate.id] });
     const guard = new ViaGuard({ mandate, agentKey: key, agentDid: 'did:web:humanos.tech:agent:x', verifier: t.verifier });
     expect((await guard.call('ping', {}, () => 'pong')).decision).toBe('allow');

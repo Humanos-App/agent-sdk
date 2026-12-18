@@ -51,7 +51,7 @@ function payloadOf(pop: string | undefined) {
   return { payload: d.payload, jkt: d.jkt };
 }
 
-const mandateOf = (id: string) => ({ id, credentialSubject: { mandate: { userParams: {} } } }) as unknown as ViaMandateCredential;
+const mandateOf = (id: string) => ({ id, specVersion: '0.4', credentialSubject: { mandate: {} } }) as unknown as ViaMandateCredential;
 const MANDATE = mandateOf('urn:via:credential:m-1');
 const allow = (): VerifyOutcome => ({ decision: 'allow', evaluations: [], event: { id: 'urn:via:event:decision' } as never });
 

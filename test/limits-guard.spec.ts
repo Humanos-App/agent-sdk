@@ -289,7 +289,9 @@ describe('one version: 0.4', () => {
       },
       reportOutcome: async () => ({ recorded: true }),
     };
-    const guard = new ViaGuard({ agentKey: key, agentDid: AGENT, verifier, tools: (tool) => TOOLS[tool], mandate: old });
+    // A fixed mandate of another version is refused when the guard is built; a source's choice reaches the verifier.
+    expect(() => new ViaGuard({ agentKey: key, agentDid: AGENT, verifier, mandate: old })).toThrow(/0\.4/);
+    const guard = new ViaGuard({ agentKey: key, agentDid: AGENT, verifier, tools: (tool) => TOOLS[tool], mandates: { mandateFor: () => ({ mandate: old }) } });
     let ran = 0;
     await expect(guard.call('create_refund', { amount: 100 }, () => ran++)).rejects.toMatchObject({ reason: 'unsupported_spec_version' });
     expect(ran).toBe(0);
