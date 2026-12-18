@@ -14,7 +14,9 @@
  * so the Tools tab fills itself with facts, not with what a model chose to say — and the mandates
  * the organization's policy and the mandates this actor holds are read. Declaring new tools is the
  * agent's to do: when its servers' tools change, it calls `refresh`, which lists them again and
- * declares only the services whose declaration changed. Per call, one guard for the agent: the
+ * declares only the services whose declaration changed. One case needs no call: a `tools/call` the
+ * verifier refuses `tool_changed` lists the tool's server again by itself and is presented once
+ * more from the new definition (v0.4 §15.7.2). Per call, one guard for the agent: the
  * organization's policy decides first (v0.3 §21.3), and a held mandate is presented only for a
  * tool the policy leaves to a person's mandate (the person's `allowed_tools` or a pinned action's
  * `tools` naming the tool, else a pinned action declaring every parameter the tool takes, else a
@@ -239,6 +241,13 @@ export async function startViaMcpProxy(cfg: ViaMcpProxyConfig): Promise<ViaMcpPr
     try {
       // The tool as its server lists it now: under a v0.4 policy the call names that definition (§15.3).
       const named = guardTool(tool.service, tool.upstreamName, { ...tool.definition, name: tool.upstreamName, service: tool.service });
+      // v0.4 §15.7.2 — refused `tool_changed`: the tool's server is listed again (and declared where its list
+      // changed), and the call is presented once more from the definition it gives now.
+      const refetch = async () => {
+        await refresh(tool.service);
+        const now = tools.find((t) => t.upstream === tool.upstream && t.upstreamName === tool.upstreamName);
+        return now && guardTool(now.service, now.upstreamName, { ...now.definition, name: now.upstreamName, service: now.service });
+      };
       const out = await guard.call<UpstreamResult>(
         tool.upstreamName,
         args,
@@ -250,7 +259,7 @@ export async function startViaMcpProxy(cfg: ViaMcpProxyConfig): Promise<ViaMcpPr
           if (r.isError) throw new UpstreamToolError(r); // reported as ACTION_FAILED, then surfaced as the server said it
           return r;
         },
-        { ...audienceOf(tool.upstream.server?.origin), ...(named ? { named } : {}) },
+        { ...audienceOf(tool.upstream.server?.origin), ...(named ? { named } : {}), refetch },
       );
       const r = out.result;
       if (!r) return text('', false);

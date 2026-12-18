@@ -32,9 +32,9 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
     const grant = { nonce: 'agent_x_1_2', aud: 'did:key:zOrg', ttl: 300, iat: 1_757_160_000, policy: 'urn:via:policy:p' };
     const { client, calls } = fakeClient({ challenge: json(grant) });
     const v = new McpGuardVerifier(client);
-    expect(await v.challenge({ agentDid: AGENT, mandateId: mandate.id })).toEqual(grant);
+    expect(await v.challenge({ agentDid: AGENT, mandate: mandate.id })).toEqual(grant);
     await v.challenge({ agentDid: AGENT });
-    expect(calls.map((c) => c.args)).toEqual([{ agentDid: AGENT, mandateId: mandate.id }, { agentDid: AGENT }]);
+    expect(calls.map((c) => c.args)).toEqual([{ agentDid: AGENT, mandate: mandate.id }, { agentDid: AGENT }]);
   });
 
   it('challenge: a refusal the connector states as `<reason>: …` is answered refused; anything else throws', async () => {
@@ -49,7 +49,7 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
     const { client, calls } = fakeClient({ verify: json({ decision: 'allow', evaluations: [], decisionEventId: 'urn:e1' }) });
     const out = await new McpGuardVerifier(client).verify({
       agentDid: AGENT,
-      mandateId: mandate.id,
+      mandate: mandate.id,
       tool: 'book_load',
       params: { tool: 'book_load', rate_usd: 900 },
       pop: 'eyJ.pop.sig',
@@ -57,7 +57,7 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
     expect(out.decision).toBe('allow');
     expect(out.decisionEventId).toBe('urn:e1');
     // `params` travel exactly as the guard hashed them — with the `tool` discriminator.
-    expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandateId: mandate.id, tool: 'book_load', params: { tool: 'book_load', rate_usd: 900 }, pop: 'eyJ.pop.sig' });
+    expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandate: mandate.id, tool: 'book_load', params: { tool: 'book_load', rate_usd: 900 }, pop: 'eyJ.pop.sig' });
   });
 
   it('verify and report with no mandate: the policy in its place', async () => {
@@ -67,10 +67,10 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
     });
     const v = new McpGuardVerifier(client);
     expect(await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: 't', params: { tool: 't' }, pop: 'p' })).toMatchObject({ reason: 'policy_denied' });
-    await v.reportOutcome({ agentDid: AGENT, policy: 'urn:via:policy:p', decisionEventId: 'urn:d', outcome: 'completed', pop: 'p' });
+    await v.reportOutcome({ agentDid: AGENT, policy: 'urn:via:policy:p', decisionEvent: 'urn:d', outcome: 'completed', pop: 'p' });
     expect(calls).toEqual([
       { name: 'verify', args: { agentDid: AGENT, policy: 'urn:via:policy:p', tool: 't', params: { tool: 't' }, pop: 'p' } },
-      { name: 'report_outcome', args: { agentDid: AGENT, policy: 'urn:via:policy:p', decisionEventId: 'urn:d', outcome: 'completed', pop: 'p' } },
+      { name: 'report_outcome', args: { agentDid: AGENT, policy: 'urn:via:policy:p', decisionEvent: 'urn:d', outcome: 'completed', pop: 'p' } },
     ]);
   });
 
@@ -80,17 +80,17 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
       report_outcome: json({ recorded: 'urn:o' }),
     });
     const v = new McpGuardVerifier(client);
-    await v.verify({ agentDid: AGENT, mandateId: mandate.id, tool: 't', params: { tool: 't' } });
-    await v.reportOutcome({ agentDid: AGENT, decisionEventId: 'urn:d', outcome: 'completed' });
+    await v.verify({ agentDid: AGENT, mandate: mandate.id, tool: 't', params: { tool: 't' } });
+    await v.reportOutcome({ agentDid: AGENT, decisionEvent: 'urn:d', outcome: 'completed' });
     expect(calls).toEqual([
-      { name: 'verify', args: { agentDid: AGENT, mandateId: mandate.id, tool: 't', params: { tool: 't' } } },
-      { name: 'report_outcome', args: { agentDid: AGENT, decisionEventId: 'urn:d', outcome: 'completed' } },
+      { name: 'verify', args: { agentDid: AGENT, mandate: mandate.id, tool: 't', params: { tool: 't' } } },
+      { name: 'report_outcome', args: { agentDid: AGENT, decisionEvent: 'urn:d', outcome: 'completed' } },
     ]);
   });
 
   it('verify: a DENY is an outcome, not an error', async () => {
     const { client } = fakeClient({ verify: json({ decision: 'deny', reason: 'rule_failed', evaluations: [{ rule: 'cap', result: 'fail' }] }) });
-    const out = await new McpGuardVerifier(client).verify({ agentDid: AGENT, mandateId: mandate.id, tool: 't', params: { tool: 't' }, pop: 'p' });
+    const out = await new McpGuardVerifier(client).verify({ agentDid: AGENT, mandate: mandate.id, tool: 't', params: { tool: 't' }, pop: 'p' });
     expect(out.decision).toBe('deny');
     expect(out.reason).toBe('rule_failed');
   });
@@ -98,15 +98,15 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
   it('a tool refusal (isError) on report THROWS, with the reason', async () => {
     const { client } = fakeClient({ report_outcome: refusal('mandate verification requires an organization API key') });
     await expect(
-      new McpGuardVerifier(client).reportOutcome({ agentDid: AGENT, mandateId: mandate.id, decisionEventId: 'urn:e1', outcome: 'completed', pop: 'p' }),
+      new McpGuardVerifier(client).reportOutcome({ agentDid: AGENT, mandate: mandate.id, decisionEvent: 'urn:e1', outcome: 'completed', pop: 'p' }),
     ).rejects.toThrow(/organization API key/);
   });
 
   it('reportOutcome: forwards the two-phase params the guard hashed', async () => {
     const { client, calls } = fakeClient({ report_outcome: json({ recorded: { id: 'urn:e2' } }) });
-    const r = await new McpGuardVerifier(client).reportOutcome({ agentDid: AGENT, mandateId: mandate.id, decisionEventId: 'urn:e1', outcome: 'failed', error: 'boom', pop: 'p' });
+    const r = await new McpGuardVerifier(client).reportOutcome({ agentDid: AGENT, mandate: mandate.id, decisionEvent: 'urn:e1', outcome: 'failed', error: 'boom', pop: 'p' });
     expect(r).toEqual({ recorded: { id: 'urn:e2' } });
-    expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandateId: mandate.id, decisionEventId: 'urn:e1', outcome: 'failed', error: 'boom', pop: 'p' });
+    expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandate: mandate.id, decisionEvent: 'urn:e1', outcome: 'failed', error: 'boom', pop: 'p' });
   });
 
   it('getMandates: shapes the held action into the CompiledLike the guard takes', async () => {
@@ -247,23 +247,23 @@ describe('policyMandates — a mandate only for a tool the policy leaves to one 
 describe('the connector under a v0.4 policy (limits per tool)', () => {
   const KEY = 'stripe/create_refund';
   const v04 = (id: string, tools: string[]): GuardMandate =>
-    ({ mandate: { id, specVersion: '0.4', credentialSubject: { mandate: { tools: Object.fromEntries(tools.map((t) => [t, { hash: 'sha256-x', rules: [] }])) } } } as unknown as ViaMandateCredential, action: null, compiled: { actionVersion: { rules: [] } } });
+    ({ mandate: { id, specVersion: '0.4', credentialSubject: { mandate: { tools: Object.fromEntries(tools.map((t) => [t, { digest: 'sha256-x', rules: [] }])) } } } as unknown as ViaMandateCredential, action: null, compiled: { actionVersion: { rules: [] } } });
 
   // v0.4 §15.3: the call names the definition it was made from, and the wire carries it.
-  it('verify: sends the hash of the definition, an empty one included, and none under v0.3', async () => {
+  it('verify: sends the digest of the definition, an empty one included, and none under v0.3', async () => {
     const { client, calls } = fakeClient({ verify: json({ decision: 'allow', evaluations: [] }) });
     const v = new McpGuardVerifier(client);
-    await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: { amount: 5 }, pop: 'p', toolHash: 'sha256-abc' });
-    await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: {}, pop: 'p', toolHash: '' });
+    await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: { amount: 5 }, pop: 'p', toolDigest: 'sha256-abc' });
+    await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: {}, pop: 'p', toolDigest: '' });
     await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: 'create_refund', params: { tool: 'create_refund' }, pop: 'p' });
-    expect(calls.map((c) => c.args.toolHash)).toEqual(['sha256-abc', '', undefined]);
-    expect(calls[2]!.args).not.toHaveProperty('toolHash');
+    expect(calls.map((c) => c.args.toolDigest)).toEqual(['sha256-abc', '', undefined]);
+    expect(calls[2]!.args).not.toHaveProperty('toolDigest');
   });
 
   it('verify: hands back what a v0.4 refusal names — the tool, who may grant it, the input, the words', async () => {
     const answer = { decision: 'deny', reason: 'mandate_required', evaluations: [{ in: 'urn:via:policy:p#2', tool: KEY, rule: 0, result: 'pass' }], tool: KEY, approvers: ['did:web:humanos.tech:user:ana'], policyDigest: 'sha256-d' };
     const { client } = fakeClient({ verify: json(answer) });
-    expect(await new McpGuardVerifier(client).verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: {}, pop: 'p', toolHash: 'sha256-abc' })).toEqual(answer);
+    expect(await new McpGuardVerifier(client).verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: {}, pop: 'p', toolDigest: 'sha256-abc' })).toEqual(answer);
   });
 
   // Not the protocol's: only a connector that still decides the v0.3 way says anything, and it says `0.3`.
@@ -300,8 +300,8 @@ describe('the connector under a v0.4 policy (limits per tool)', () => {
       policy: { id: 'urn:via:policy:p', version: 2, default: 'mandate' },
       rules: [],
       tools: [
-        { tool: 'create_refund', service: 'Stripe', key: KEY, access: 'mandate', hash: 'sha256-x', rules: [{ conditions: [{ left: 'amount', operator: '<=', value: 100 }] }], oneCall: true },
-        { tool: 'create_refund', service: 'Adyen', key: 'adyen/create_refund', access: 'allow', hash: 'sha256-y', rules: [] },
+        { tool: 'create_refund', service: 'Stripe', key: KEY, access: 'mandate', digest: 'sha256-x', rules: [{ conditions: [{ left: 'amount', operator: '<=', value: 100 }] }], oneCall: true },
+        { tool: 'create_refund', service: 'Adyen', key: 'adyen/create_refund', access: 'allow', digest: 'sha256-y', rules: [] },
       ],
     };
     const held = v04('m-refund', [KEY]);

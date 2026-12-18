@@ -5,5 +5,5 @@
  */
 export { createViaMcp, routeStdio, runChecked, PROXY_COMMAND } from './transport.js';
 export type { McpConnectionOptions, McpTransportLike, ViaMcp, ViaMcpDeps } from './transport.js';
-export { refusalText } from './refusal.js';
+export { refusalText, nextStep, LIMITS_REFUSALS } from './refusal.js';
 export type { McpServerSpec, UpstreamServer } from './upstream.js';

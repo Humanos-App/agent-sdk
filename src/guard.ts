@@ -1,4 +1,4 @@
-import { actionHash, evaluateRules, jwkThumbprint, limitsActionHash, nameOnlyHash, policyActionHash, toolDefinitionHash, unwrapUserParamValues } from './sdk.js';
+import { actionHash, evaluateRules, jwkThumbprint, limitsActionHash, limitsOutcomeParams, nameOnlyDigest, policyActionHash, toolDefinitionDigest, unwrapUserParamValues } from './sdk.js';
 import type { ViaMandateCredential } from './sdk.js';
 import { buildDelegatedPoP, type ViaAgentKey } from './key-provider.js';
 import { outcomeParams, type AgentOutcomeKind } from './events.js';
@@ -16,6 +16,8 @@ export class ViaDeniedError extends Error {
     public readonly mandateId?: string,
     /** With `mandate_required`: what to ask a person for (`requestMandate`). */
     public readonly request?: MandateRequestHint,
+    /** The verifier's answer: what its code names beside the reason (`input`, `detail`, `consent`, `approvers`). */
+    public readonly outcome?: VerifyOutcome,
   ) {
     super(`via: tool call denied (${reason ?? 'unknown'})`);
     this.name = 'ViaDeniedError';
@@ -136,11 +138,56 @@ export interface GuardCallContext {
 
 type ToolFn = (args: Record<string, unknown>, ctx: GuardCallContext) => unknown | Promise<unknown>;
 
+/** Fetches a tool's definition again from where the caller gets its tools; nothing when it has nowhere to ask. */
+export type RefetchTool = () => GuardTool | undefined | Promise<GuardTool | undefined>;
+
+/** What `check` and `call` take beside the tool and its inputs. */
+export interface GuardCallOptions {
+  /** The party the call goes to (v0.3 §16.16): with it, an `allow` carries the call proof. */
+  audience?: string;
+  /** The tool as a v0.4 policy names it and its definition as the caller holds it, in place of the guard's own `tools`. */
+  named?: GuardTool;
+  /**
+   * v0.4 §15.7.2 — how to fetch the tool's definition again, from its server's list or the caller's own source. Asked
+   * once, when the verifier refuses the call `tool_changed`: the call is then presented once more from the new
+   * definition. Without it, and with `named`, the refusal stands: a caller handed only a name has nothing to fetch.
+   */
+  refetch?: RefetchTool;
+}
+
+/** One call as it is presented: `named` is replaced when the definition is fetched again (v0.4 §15.7.2). */
+interface PresentedCall {
+  tool: string;
+  args: Record<string, unknown>;
+  named?: GuardTool;
+  refetch?: RefetchTool;
+  /** The definition was fetched again for this call: it is not fetched a second time. */
+  refetched?: true;
+}
+
+/**
+ * v0.4 §15.3 — the digest a call names: its definition's, a name's alone for a tool known by name only (§13.0), and
+ * empty for a tool the guard was not given, which the verifier refuses as one that changed.
+ */
+function digestOf(named: GuardTool | undefined): string {
+  if (!named) return '';
+  return named.definition ? toolDefinitionDigest(named.definition) : (nameOnlyDigest(named.key) ?? '');
+}
+
+/**
+ * v0.4 §15.11 — when a challenge's nonce ends, in epoch seconds: its `exp`, or from an older verifier that still
+ * sends a life in seconds, `iat + ttl`. Nothing from a verifier that says neither.
+ */
+export function challengeEnd(ch: Pick<ChallengeGrant, 'exp' | 'ttl' | 'iat'>): number | undefined {
+  if (typeof ch.exp === 'number') return ch.exp;
+  return typeof ch.ttl === 'number' && typeof ch.iat === 'number' ? ch.iat + ch.ttl : undefined;
+}
+
 /**
  * The runtime interceptor (PRD §5.3). Per guarded call, all spec mechanics
  * (§16.11 + §16.6 + §21.3): the mandate the call presents, if any → optional local
  * pre-flight (advisory, never authoritative) → verifier challenge → PoP over
- * `{mandateId | policy, action, params}` (A6 binds THIS transaction) → verify, the
+ * `{mandate | policy, action, params, toolDigest}` (A6 binds THIS transaction) → verify, the
  * organization's policy deciding first → execute / refuse. One guard per agent:
  * the mandate is chosen per call.
  */
@@ -202,11 +249,11 @@ export class ViaGuard {
     tool: string,
     args: Record<string, unknown>,
     impl: ToolFn,
-    opts: { audience?: string; named?: GuardTool } = {},
+    opts: GuardCallOptions = {},
   ): Promise<GuardCallOutcome<T>> {
     const checked = await this.check(tool, args, opts);
     if (!checked.proceed) {
-      throw new ViaDeniedError(checked.reason, checked.evaluations, checked.under, checked.mandateId, checked.request);
+      throw new ViaDeniedError(checked.reason, checked.evaluations, checked.under, checked.mandateId, checked.request, checked.outcome);
     }
     const { decision, reason, evaluations, observed, under, mandateId, request } = checked;
     return {
@@ -227,12 +274,17 @@ export class ViaGuard {
    */
   /**
    * `opts.named` — the tool as a v0.4 policy names it and its definition as the caller holds it: what an adapter
-   * that knows the tool passes, in place of the guard's own `tools`.
+   * that knows the tool passes, in place of the guard's own `tools`. `opts.refetch` — how that adapter fetches the
+   * definition again when the verifier answers `tool_changed` (v0.4 §15.7.2).
    */
-  async check(tool: string, args: Record<string, unknown>, opts: { audience?: string; named?: GuardTool } = {}): Promise<GuardCheck> {
+  async check(tool: string, args: Record<string, unknown>, opts: GuardCallOptions = {}): Promise<GuardCheck> {
     const params = { ...args, tool };
     const named = opts.named ?? (await this.opts.tools?.(tool));
-    const call = { tool, args, ...(named ? { named } : {}) };
+    // Where the definition is fetched again: the adapter's way, or for the guard's own tools the source asked again.
+    // An adapter that passed `named` and no `refetch` was handed nothing to fetch from.
+    const source = this.opts.tools;
+    const refetch = opts.refetch ?? (!opts.named && source ? () => source(tool) : undefined);
+    const call: PresentedCall = { tool, args, ...(named ? { named } : {}), ...(refetch ? { refetch } : {}) };
     let presented = await this.mandateFor(tool, params, named?.key);
 
     // Local pre-flight (advisory only, R5/v0.2-new §5.3.1): saves a round-trip on obvious denials
@@ -250,7 +302,7 @@ export class ViaGuard {
     // reads again, and the call is presented once more when that changes the mandate it presents.
     if (outcome.decision === 'deny' && outcome.reason === 'mandate_required' && this.opts.mandates) {
       const again = await this.opts.mandates.mandateFor(
-        { tool, params, ...(named ? { key: named.key } : {}) },
+        { tool, params, ...(call.named ? { key: call.named.key } : {}) },
         { ...(presented ? { refused: presented.mandate.id } : {}), ...(outcome.under ? { under: outcome.under } : {}) },
       );
       if (again && again.mandate.id !== presented?.mandate.id) {
@@ -261,7 +313,7 @@ export class ViaGuard {
 
     // The decision to report against — the signed event when the verifier returned it, or the
     // id alone when the platform appends the signed event later (outbox).
-    const decisionId = outcome.event?.id ?? outcome.decisionEventId;
+    const decisionId = outcome.event?.id ?? outcome.decisionEvent ?? outcome.decisionEventId;
     const mandateId = presented?.mandate.id;
     const decided = { evaluations: outcome.evaluations, outcome, ...(mandateId ? { mandateId } : {}), ...(decisionId ? { decisionId } : {}) };
     if (outcome.decision === 'allow') return { decision: 'allow', proceed: true, ...decided };
@@ -328,23 +380,33 @@ export class ViaGuard {
     }
   }
 
-  /** v0.3 §2.1 — the outcome, under the authority the call was presented with: a fresh challenge, a fresh PoP. */
+  /**
+   * v0.3 §2.1 — the outcome, under the authority the call was presented with: a fresh challenge, a fresh PoP. Under a
+   * v0.4 policy the proof binds `{ decisionEvent, outcome, error? }` (§15.8); for a verifier that decides the v0.3
+   * way, v0.3's `{ decisionEventId, … }`.
+   */
   private async report(decisionId: string | undefined, mandateId: string | undefined, outcome: AgentOutcomeKind, error?: string): Promise<void> {
     if (!decisionId) return;
     const { verifier, agentDid, agentKey } = this.opts;
-    const reported = { decisionEventId: decisionId, outcome, ...(error ? { error } : {}), now: this.opts.now?.() };
+    const reported = { decisionEvent: decisionId, outcome, ...(error ? { error } : {}), now: this.opts.now?.() };
     // Humanos holds the key: it challenges and signs the report itself.
     if (!agentKey) {
-      await verifier.reportOutcome({ agentDid, ...(mandateId ? { mandateId } : {}), ...reported });
+      await verifier.reportOutcome({ agentDid, ...(mandateId ? { mandate: mandateId } : {}), ...reported });
       return;
     }
-    const ch = await verifier.challenge({ agentDid, ...(mandateId ? { mandateId } : {}) });
-    if ('refused' in ch) return;
-    const authority = this.authority(ch, mandateId);
-    if (!authority) return;
-    const params = outcomeParams(decisionId, outcome, error);
-    const pop = await this.sign(agentKey, ch, this.hash(authority, 'report_outcome', params));
-    await verifier.reportOutcome({ ...authority, ...reported, pop });
+    // Twice at most: a nonce past its end is never signed over and sent (§15.11); a new challenge is asked for.
+    for (let asked = 0; asked < 2; asked++) {
+      const ch = await verifier.challenge({ agentDid, ...(mandateId ? { mandate: mandateId } : {}) });
+      if ('refused' in ch) return;
+      if (this.ended(ch)) continue;
+      const authority = this.authority(ch, mandateId);
+      if (!authority) return;
+      const params = ch.specVersion === '0.3' ? outcomeParams(decisionId, outcome, error) : limitsOutcomeParams(decisionId, outcome, error);
+      const pop = await this.sign(agentKey, ch, this.hash(authority, 'report_outcome', params));
+      if (this.ended(ch)) continue;
+      await verifier.reportOutcome({ ...authority, ...reported, pop });
+      return;
+    }
   }
 
   /**
@@ -353,38 +415,73 @@ export class ViaGuard {
    * without a mandate (v0.3 §21.4). When Humanos holds the agent's key, the call names only the mandate: Humanos
    * challenges, names the policy and signs for the agent itself.
    *
-   * v0.4 §15.3 — the call names the tool by its key, carries its own inputs alone and the hash of the definition it
-   * was made from, and its proof covers that hash.
+   * v0.4 §15.3 — the call names the tool by its key, carries its own inputs alone and the digest of the definition it
+   * was made from, and its proof covers that digest.
+   *
+   * v0.4 §15.7.2 — refused `tool_changed`, the agent holds another definition than the one the policy or the mandate
+   * pins. The definition is fetched again and, when it is another than the one just sent, the call is presented ONCE
+   * more, with a fresh challenge and proof. A definition that came back the same, a caller with nothing to fetch
+   * from, and a second refusal all leave the refusal as it is: there is no third presentation.
    */
-  private async present(call: { tool: string; args: Record<string, unknown>; named?: GuardTool }, mandateId?: string, audience?: string): Promise<VerifyOutcome> {
-    return this.presentOnce(call, mandateId, audience);
+  private async present(call: PresentedCall, mandate?: string, audience?: string): Promise<VerifyOutcome> {
+    const sent = digestOf(call.named);
+    const outcome = await this.presentOnce(call, mandate, audience);
+    if (outcome.decision !== 'deny' || outcome.reason !== 'tool_changed' || !call.refetch || call.refetched) return outcome;
+    call.refetched = true;
+    let again: GuardTool | undefined;
+    try {
+      again = await call.refetch();
+    } catch {
+      return outcome; // the source could not be asked: the refusal stands
+    }
+    if (!again || digestOf(again) === sent) return outcome;
+    call.named = again;
+    return this.presentOnce(call, mandate, audience);
   }
 
   /** One challenge and one `verify`. */
-  private async presentOnce(call: { tool: string; args: Record<string, unknown>; named?: GuardTool }, mandateId?: string, audience?: string): Promise<VerifyOutcome> {
+  private async presentOnce(call: PresentedCall, mandate?: string, audience?: string): Promise<VerifyOutcome> {
     const { verifier, agentDid, agentKey } = this.opts;
     const sent = { ...(audience ? { audience } : {}), now: this.opts.now?.() };
-    const ch = agentKey ? await verifier.challenge({ agentDid, ...(mandateId ? { mandateId } : {}) }) : undefined;
-    // v0.4 §15.7.1 — one way to write a call: the tool by its key, its own inputs, the hash of its definition. No
-    // policy has a version and no agent is under one. `"0.3"` is said only by a verifier that still decides the old
-    // way (this SDK's v0.3 test double): with a key in its challenge, without one where the verifier can be asked.
-    const stated = ch && !('refused' in ch) ? ch.specVersion : agentKey ? undefined : await this.policyVersion();
-    const limits = stated !== '0.3';
-    const tool = limits ? (call.named?.key ?? call.tool) : call.tool;
-    const params = limits ? call.args : { ...call.args, tool: call.tool };
-    // A tool the guard was not given names no definition, and the verifier refuses it as one that changed.
-    const toolHash = !limits ? undefined : call.named ? (call.named.definition ? toolDefinitionHash(call.named.definition) : (nameOnlyHash(call.named.key) ?? '')) : '';
-    const presented = { tool, params, ...(toolHash !== undefined ? { toolHash } : {}), ...sent };
-    if (!agentKey) return verifier.verify({ agentDid, ...(mandateId ? { mandateId } : {}), ...presented });
-    if (!ch || 'refused' in ch) return { decision: 'deny', reason: ch ? ch.refused : 'pop_invalid', evaluations: [] };
-    const authority = this.authority(ch, mandateId);
-    if (!authority) return { decision: 'deny', reason: 'mandate_required', evaluations: [] };
-    const hash =
-      toolHash !== undefined
-        ? limitsActionHash(authority.mandateId ? { mandateId: authority.mandateId } : { policy: authority.policy! }, tool, params, toolHash)
-        : this.hash(authority, tool, params);
-    const pop = await this.sign(agentKey, ch, hash);
-    return verifier.verify({ ...authority, ...presented, pop });
+    // Twice at most: a nonce past its end is never signed over and sent (§15.11); a new challenge is asked for.
+    for (let asked = 0; asked < 2; asked++) {
+      const ch = agentKey ? await verifier.challenge({ agentDid, ...(mandate ? { mandate } : {}) }) : undefined;
+      if (ch && !('refused' in ch) && this.ended(ch)) continue;
+      // v0.4 §15.7.1 — one way to write a call: the tool by its key, its own inputs, the digest of its definition. No
+      // policy has a version and no agent is under one. `"0.3"` is said only by a verifier that still decides the old
+      // way (this SDK's v0.3 test double): with a key in its challenge, without one where the verifier can be asked.
+      const stated = ch && !('refused' in ch) ? ch.specVersion : agentKey ? undefined : await this.policyVersion();
+      const limits = stated !== '0.3';
+      // §15.3 — `action` in the proof is the tool's key as the call names it (`stripe/create_refund`).
+      const tool = limits ? (call.named?.key ?? call.tool) : call.tool;
+      const params = limits ? call.args : { ...call.args, tool: call.tool };
+      // A tool the guard was not given names no definition, and the verifier refuses it as one that changed.
+      const toolDigest = limits ? digestOf(call.named) : undefined;
+      const presented = { tool, params, ...(toolDigest !== undefined ? { toolDigest } : {}), ...sent };
+      if (!agentKey) return verifier.verify({ agentDid, ...(mandate ? { mandate } : {}), ...presented });
+      if (!ch || 'refused' in ch) return { decision: 'deny', reason: ch ? ch.refused : 'pop_invalid', evaluations: [] };
+      const authority = this.authority(ch, mandate);
+      if (!authority) return { decision: 'deny', reason: 'mandate_required', evaluations: [] };
+      const hash =
+        toolDigest !== undefined
+          ? limitsActionHash(authority.mandate ? { mandate: authority.mandate } : { policy: authority.policy! }, tool, params, toolDigest)
+          : this.hash(authority, tool, params);
+      const pop = await this.sign(agentKey, ch, hash);
+      if (this.ended(ch)) continue; // signing outlasted the nonce
+      return verifier.verify({ ...authority, ...presented, pop });
+    }
+    return {
+      decision: 'deny',
+      reason: 'nonce_expired',
+      evaluations: [],
+      detail: 'each challenge had already ended by this clock when it arrived: nothing was sent. Check the clock of the machine the agent runs on.',
+    };
+  }
+
+  /** v0.4 §15.11 — the challenge's nonce is past its end by this clock. A challenge that states no end never is. */
+  private ended(ch: ChallengeGrant): boolean {
+    const end = challengeEnd(ch);
+    return end !== undefined && (this.opts.now?.() ?? new Date()).getTime() / 1000 >= end;
   }
 
   /**
@@ -409,14 +506,18 @@ export class ViaGuard {
   }
 
   /** What the PoP binds: the mandate presented or, with none, the policy the challenge named. */
-  private authority(ch: ChallengeGrant, mandateId?: string): CallAuthority | undefined {
+  private authority(ch: ChallengeGrant, mandate?: string): CallAuthority | undefined {
     const { agentDid } = this.opts;
-    if (mandateId) return { agentDid, mandateId };
+    if (mandate) return { agentDid, mandate };
     return ch.policy ? { agentDid, policy: ch.policy } : undefined;
   }
 
+  /**
+   * v0.3's `action_hash`, `JCS({ mandateId | policy, action, params })`: a call a v0.3 verifier decides, and every
+   * outcome report, which names no definition (the protocol SDK checks a report's proof this way under v0.4 too).
+   */
   private hash(authority: CallAuthority, action: string, params: Record<string, unknown>): string {
-    return authority.mandateId ? actionHash(authority.mandateId, action, params) : policyActionHash(authority.policy!, action, params);
+    return authority.mandate ? actionHash(authority.mandate, action, params) : policyActionHash(authority.policy!, action, params);
   }
 
   /** A PoP over one call's `action_hash`, signed through the key provider. */

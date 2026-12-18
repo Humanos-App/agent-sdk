@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { aiSdk } from '../src/adapters/ai-sdk.js';
 import { claudeHooks, type PendingCalls } from '../src/adapters/claude-hooks.js';
 import { guardTool } from '../src/adapters/shared.js';
-import { nameOnlyHash, toolDefinitionHash } from '../src/sdk.js';
+import { nameOnlyDigest, toolDefinitionDigest } from '../src/sdk.js';
 import { agentScene } from './harness/agent.js';
 
 const namedIn = (check: { mock: { calls: unknown[][] } }, i = 0) => (check.mock.calls[i]![2] as { named?: unknown }).named;
@@ -46,7 +46,7 @@ describe('the adapters name each tool for the guard', () => {
     expect(named.key).toBe('support-desk/issue_refund');
     expect(named.definition).toMatchObject({ name: 'issue_refund', description: 'Refund an order.', inputSchema: declared!.inputSchema });
     // The hash the call would carry is the hash of the declaration Humanos holds.
-    expect(toolDefinitionHash(named.definition)).toBe(toolDefinitionHash({ name: declared!.name, description: declared!.description, inputSchema: declared!.inputSchema }));
+    expect(toolDefinitionDigest(named.definition)).toBe(toolDefinitionDigest({ name: declared!.name, description: declared!.description, inputSchema: declared!.inputSchema }));
     await scene.close();
   });
 
@@ -59,7 +59,7 @@ describe('the adapters name each tool for the guard', () => {
     await hooks.preToolUse({ hook_event_name: 'PreToolUse', tool_name: 'mcp__orders__lookup_order', tool_input: { id: 'o-1' }, tool_use_id: 't2' });
     await hooks.preToolUse({ hook_event_name: 'PreToolUse', tool_name: 'mcp__github__create_issue', tool_input: {}, tool_use_id: 't3' });
     expect(namedIn(check, 0)).toEqual({ key: 'claude-agent-sdk/Bash' });
-    expect(nameOnlyHash('claude-agent-sdk/Bash')).toMatch(/^sha256-/);
+    expect(nameOnlyDigest('claude-agent-sdk/Bash')).toMatch(/^sha256-/);
     expect(namedIn(check, 1)).toEqual({ key: 'orders/lookup_order', definition: { name: 'lookup_order', description: 'Look an order up.', inputSchema: { type: 'object' } } });
     // A server Claude reaches directly, which the process never declared: its name only.
     expect(namedIn(check, 2)).toEqual({ key: 'github/create_issue' });

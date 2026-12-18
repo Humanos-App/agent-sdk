@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ViaMcpClient, ViaToolResult } from '../src/mcp/client.js';
 import { McpVerifierError } from '../src/mcp/guard-verifier.js';
-import { buildRule, toolDefinitionHash } from '../src/sdk.js';
+import { buildRule, toolDefinitionDigest } from '../src/sdk.js';
 import {
   AUTHORIZATION_DEFAULT_MS,
   WAIT_DEFAULT_MS,
@@ -90,7 +90,6 @@ describe('getAction, requestMandate, mandateStatus: the connector calls, typed',
       rules: [buildRule([{ left: 'agent.binding', operator: '==', value: 'attested' }])],
       name: 'Refund 1182',
       validUntil: new Date('2026-12-01T00:00:00.000Z'),
-      maxAttestationStaleness: 3600,
     });
 
     expect(calls).toEqual([
@@ -104,7 +103,7 @@ describe('getAction, requestMandate, mandateStatus: the connector calls, typed',
           maxExecutions: 1,
           tools: {
             'stripe/create_refund': {
-              hash: toolDefinitionHash(refund),
+              digest: toolDefinitionDigest(refund),
               rules: [{ conditions: [{ left: 'amount', operator: '<=', value: 120 }] }],
             },
           },
@@ -112,7 +111,6 @@ describe('getAction, requestMandate, mandateStatus: the connector calls, typed',
           rules: [{ conditions: [{ left: 'agent.binding', operator: '==', value: 'attested' }] }],
           name: 'Refund 1182',
           validUntil: '2026-12-01T00:00:00.000Z',
-          maxAttestationStaleness: 3600,
         },
       },
     ]);

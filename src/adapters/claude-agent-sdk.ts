@@ -16,7 +16,7 @@ import type { GuardCheck } from '../guard.js';
 import type { DeclaredTool } from '../mcp/declare.js';
 import type { Via, ViaOptions } from '../via.js';
 import { claudeHooks, type ClaudeHooks } from './claude-hooks.js';
-import { routeStdioEntries, viaFrom } from './shared.js';
+import { guardTool, routeStdioEntries, viaFrom } from './shared.js';
 
 export { BUILT_IN_SERVICE, claudeHooks, denyCall } from './claude-hooks.js';
 export type { ClaudeHookInput, ClaudeHookOutput, ClaudeHooks, PendingCalls } from './claude-hooks.js';
@@ -66,9 +66,38 @@ export async function claudeAgentSdk(from?: Via | ViaOptions): Promise<ClaudeAge
       return c;
     },
   };
-  /** Each in-process server's tools as declared, by service and name: what a call's hash is over (v0.4 §15.3). */
+  /** Each in-process server's tools as declared, by service and name: what a call's digest is over (v0.4 §15.3). */
   const declared = new Map<string, DeclaredTool>();
-  const hooks = claudeHooks(v, pending, (s) => services.get(s) ?? s, (service, tool) => declared.get(`${service}\u0000${tool}`));
+  /** Each in-process server as it was given, by service: where its tools' definitions are read again. */
+  const servers = new Map<string, SdkServerOptions>();
+  const declareServer = (options: SdkServerOptions, service: string): void => {
+    const tools: DeclaredTool[] = (options.tools ?? []).map((t) => ({
+      name: t.name,
+      service,
+      ...(t.description ? { description: t.description } : {}),
+      inputSchema: z.toJSONSchema(z.object(t.inputSchema)) as Record<string, unknown>,
+      ...(t.annotations ? { annotations: t.annotations } : {}),
+    }));
+    for (const t of tools) declared.set(`${service}\u0000${t.name}`, t);
+    if (tools.length) void v.tools.add(tools).catch(() => {}); // the registry warns on a failed declaration
+  };
+  const hooks = claudeHooks(
+    v,
+    pending,
+    (s) => services.get(s) ?? s,
+    (service, tool) => declared.get(`${service}\u0000${tool}`),
+    // v0.4 §15.7.2 — refused `tool_changed`: an in-process server's tools are read again from the options it was made
+    // from, and declared. Any other tool reached the hook as a name alone: nothing to fetch, no retry.
+    (service, tool) => {
+      const options = servers.get(service);
+      if (!options) return undefined;
+      return () => {
+        declareServer(options, service);
+        const again = declared.get(`${service}\u0000${tool}`);
+        return again && guardTool(service, tool, again);
+      };
+    },
+  );
 
   return {
     via: v,
@@ -85,15 +114,8 @@ export async function claudeAgentSdk(from?: Via | ViaOptions): Promise<ClaudeAge
     },
     sdkServer(options, service = options.name) {
       services.set(options.name, service);
-      const tools: DeclaredTool[] = (options.tools ?? []).map((t) => ({
-        name: t.name,
-        service,
-        ...(t.description ? { description: t.description } : {}),
-        inputSchema: z.toJSONSchema(z.object(t.inputSchema)) as Record<string, unknown>,
-        ...(t.annotations ? { annotations: t.annotations } : {}),
-      }));
-      for (const t of tools) declared.set(`${service}\u0000${t.name}`, t);
-      if (tools.length) void v.tools.add(tools).catch(() => {}); // the registry warns on a failed declaration
+      servers.set(service, options);
+      declareServer(options, service);
       return options;
     },
     mcpServers: (servers, proxy) => routeStdioEntries(v, servers, proxy),

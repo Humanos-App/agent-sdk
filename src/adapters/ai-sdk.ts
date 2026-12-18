@@ -43,8 +43,18 @@ export async function aiSdk(from?: Via | ViaOptions): Promise<AiSdkHumanos> {
     );
 
   const guard = <T extends ToolSet>(tools: T, service: string): T => {
-    // Described once: what is declared is what each call's hash is over (v0.4 §15.3).
+    // Described once: what is declared is what each call's digest is over (v0.4 §15.3).
     const described = describe(tools, service).catch((): DeclaredTool[] => []);
+    // v0.4 §15.7.2 — refused `tool_changed`: the tool is described again from the object the developer gave, which is
+    // where this adapter gets its tools, and declared. A definition that did not change is not presented again.
+    const describedAgain = new Map<string, DeclaredTool>();
+    const refetch = (name: string) => async () => {
+      const again = (await describe({ [name]: tools[name]! } as ToolSet, service))[0];
+      if (!again) return undefined;
+      describedAgain.set(name, again);
+      void v.tools.add([again]).catch(() => {});
+      return guardTool(service, name, again);
+    };
     void described.then((d) => v.tools.add(d)).catch(() => {}); // the registry warns on a failed declaration
     const guarded: Record<string, unknown> = {};
     for (const [name, t] of Object.entries(tools)) {
@@ -58,8 +68,8 @@ export async function aiSdk(from?: Via | ViaOptions): Promise<AiSdkHumanos> {
         ...t,
         // AI SDK hands the model a thrown error's message: a refusal throws, in the words every adapter uses.
         execute: async (input: unknown, options: unknown) => {
-          const declared = (await described).find((d) => d.name === name);
-          const call = await checkCall(v, name, (input ?? {}) as Record<string, unknown>, guardTool(service, name, declared));
+          const declared = describedAgain.get(name) ?? (await described).find((d) => d.name === name);
+          const call = await checkCall(v, name, (input ?? {}) as Record<string, unknown>, guardTool(service, name, declared), refetch(name));
           if (!call.ok) throw refusalError(call);
           return runAndSettle(v, call.checked, () => execute(input, options));
         },

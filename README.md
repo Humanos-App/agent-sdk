@@ -122,6 +122,59 @@ included. Every other call binds the policy alone. A `mandate_required` deny rea
 presents the call once more when a mandate now fits: a person has just granted one, or the policy changed. Nobody
 is asked to confirm a call: one a policy or a mandate puts behind a step-up is refused `stepup_required`.
 
+### Under a v0.4 policy: limits per tool
+
+A v0.4 policy names each tool by its key (`stripe/create_refund`) and pins the digest of its definition (v0.4 §15.3).
+The guard writes every call in v0.4's names:
+
+- `verify` carries `mandate` (the mandate's URN, when the call presents one) or `policy`, `tool` (the key), `params`
+  (the tool's own inputs) and `toolDigest`, the digest of the definition the call was made from. The proof of
+  possession is over `JCS({ mandate | policy, action, params, toolDigest })`, `action` being the tool's key.
+- The answer names the event that recorded the decision as `decisionEvent`; `report_outcome` sends it back under the
+  same name. `evaluations` carry each rule that ran: `{ in, app?, tool?, expression, passed, reason? }`.
+- The challenge ends at its `exp` (epoch seconds). The guard sends no proof made with a nonce past it and asks for a
+  new challenge; a verifier that still sends `ttl` is read as `iat + ttl`.
+
+**A tool that changed.** When `verify` refuses a call `tool_changed`, the agent holds another definition than the one
+the organization approved. The guard fetches the definition again from where the agent gets its tools (the MCP
+server's `tools/list` behind `via.mcp.transport` and the proxy, the tools object given to an adapter, the guard's own
+`tools`), and presents the call once more with a fresh challenge and proof. If the definition came back the same, or
+the second presentation is refused too, the refusal is returned as it is. A hook that is handed only a tool's name
+(Claude's own tools, `humanos hook claude`) has nothing to fetch, and does not retry. With a guard of your own, pass
+`refetch` to `check` or `call`:
+
+```ts
+await guard.check('create_refund', args, { named: { key: 'stripe/create_refund', definition }, refetch: () => listAgain('create_refund') });
+```
+
+**A refusal says what to do next.** Under a v0.4 policy the verifier answers one code per cause (v0.4 §15.8), never
+`policy_denied`. `nextStep(refused)` gives the agent's next step for each, and the adapters, the proxy and the
+connection wrapper put it in the words the model reads:
+
+| Code | Next step |
+|---|---|
+| `tool_not_covered` | a member adds the tool to the policy; under a `mandate` default, a mandate that lists it |
+| `tool_denied` | switched off by the organization: do not retry, no mandate opens it |
+| `tool_changed` | already fetched again: a member must review the tool as it is now |
+| `param_undeclared` | call again without the input the answer names (`input`) |
+| `rule_failed` | the answer's `evaluations` name the expression that failed: call again inside the limit |
+| `agent_assurance_insufficient` | the operator attests the key again, or registers one held more securely |
+| `accreditation_insufficient`, `agent_not_allowed`, `policy_outdated` | the organization's to change: do not retry |
+| `route_required` | call it through Humanos |
+| `mandate_required`, `grantor_not_allowed` | ask who may approve it (`consent` or `approvers` in the answer) |
+| `one_call_required` | ask for the approval of this exact call (`requestMandate` with `call`) |
+| `credential_expired`, `consent_invalid` | ask for a new mandate |
+| `semantic_denied` | outside the approved words: a mandate whose description covers it |
+| `reviewer_unavailable` | try once more later, then stop |
+
+A v0.3 answer's `policy_denied` and `semantic_review` are still read.
+
+**Asking for a mandate.** `toolLimits(tool, limits)` writes a tool's part of a request: its key, the `digest` of its
+definition and one rule per limit. An input is written by its bare name (`amount`), a condition on a list's items
+with `[]` (`tags[]`); `in` with one value is fine to send, the issuer signs it as `==`. The operators `every_in`,
+`none_in`, `every_starts_with`, `every_ends_with` and `every_contains` are gone and are refused before anything is
+sent.
+
 ### When a tool needs a person's mandate
 
 A `mandate_required` deny says what to ask for in `ViaDeniedError.request`: a guardrail under one of `actionIds`, whose

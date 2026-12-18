@@ -11,7 +11,7 @@
  * Names: an MCP tool arrives as `mcp__<server>__<tool>` and is checked as `<tool>` under the server's service; a
  * built-in tool (`Bash`, `Write`, `Edit`, …) by its name, under `Claude Agent SDK`.
  */
-import type { GuardCheck } from '../guard.js';
+import type { GuardCheck, RefetchTool } from '../guard.js';
 import type { Via } from '../via.js';
 import type { DeclaredTool } from '../mcp/declare.js';
 import { checkCall, guardTool } from './shared.js';
@@ -56,12 +56,19 @@ export const denyCall = (reason: string): ClaudeHookOutput => ({
  * A hook is handed a tool's name and inputs and no definition, so under a v0.4 policy a tool it checks is known by
  * name only (v0.4 §13.0): Claude's own tools, and a server it reaches directly. `declaredOf` gives the definition of
  * a tool the process itself declared (an in-process server's), which is then checked as any tool with one.
+ *
+ * v0.4 §15.7.2 — a call refused `tool_changed` is checked once more from the tool's definition fetched again, where
+ * there is somewhere to fetch it from: `refetchOf` gives that for a tool the process declared. For every other tool
+ * the hook was handed a name and nothing else (Claude's own tools, a server Claude reaches directly, and every call
+ * under `humanos hook claude`, which runs in a process of its own): there is no definition to fetch, so the call is
+ * not retried and the refusal stands.
  */
 export function claudeHooks(
   v: Via,
   pending: PendingCalls,
   serviceOf: (server: string) => string = (s) => s,
   declaredOf: (service: string, tool: string) => DeclaredTool | undefined = () => undefined,
+  refetchOf: (service: string, tool: string) => RefetchTool | undefined = () => undefined,
 ) {
   const named = (input: ClaudeHookInput): { service: string; tool: string } => {
     const name = input.tool_name ?? '';
@@ -74,7 +81,7 @@ export function claudeHooks(
     async preToolUse(input: ClaudeHookInput): Promise<ClaudeHookOutput> {
       const { service, tool } = named(input);
       if (v.mcp.checks(service, tool)) return {}; // the proxy in front of that server checks it
-      const call = await checkCall(v, tool, (input.tool_input ?? {}) as Record<string, unknown>, guardTool(service, tool, declaredOf(service, tool)));
+      const call = await checkCall(v, tool, (input.tool_input ?? {}) as Record<string, unknown>, guardTool(service, tool, declaredOf(service, tool)), refetchOf(service, tool));
       if (!call.ok) return denyCall(call.message);
       const { decisionId, mandateId } = call.checked;
       if (input.tool_use_id) await pending.put(input.tool_use_id, { ...(decisionId ? { decisionId } : {}), ...(mandateId ? { mandateId } : {}) });
