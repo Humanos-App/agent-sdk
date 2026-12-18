@@ -131,7 +131,14 @@ The guard writes every call in v0.4's names:
   (the tool's own inputs) and `toolDigest`, the digest of the definition the call was made from. The proof of
   possession is over `JCS({ mandate | policy, action, params, toolDigest })`, `action` being the tool's key.
 - The answer names the event that recorded the decision as `decisionEvent`; `report_outcome` sends it back under the
-  same name. `evaluations` carry each rule that ran: `{ in, app?, tool?, expression, passed, reason? }`.
+  same name. A report names no tool, so its proof is over `JCS({ mandate | policy, action: "report_outcome", params,
+  noTool: true })`, under the mandate or the policy the reported call was made under.
+- A failed call is reported as a code and nothing else: `tool_timeout` (an abort or a timeout), `tool_refused` (the
+  tool or its server declined: an MCP `isError` result, an HTTP 4xx) or `tool_error` (anything else), in the
+  report's `error` (v0.4 §15.8.1). The tool's own message is never sent to Humanos: an event is signed for good, and
+  an error can quote the input it failed on. It stays with you: the guard rethrows the tool's error as it was, and
+  the adapters hand the framework the tool's answer. `failureReason(error)` is the mapping; `settle(checked,
+  { error, reason })` takes the code from a caller that knows it. `evaluations` carry each rule that ran: `{ in, app?, tool?, expression, passed, reason? }`.
 - The challenge ends at its `exp` (epoch seconds). The guard sends no proof made with a nonce past it and asks for a
   new challenge; a verifier that still sends `ttl` is read as `iat + ttl`.
 

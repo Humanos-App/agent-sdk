@@ -1,7 +1,7 @@
-import { actionHash, evaluateRules, jwkThumbprint, limitsActionHash, limitsOutcomeParams, nameOnlyDigest, policyActionHash, toolDefinitionDigest, unwrapUserParamValues } from './sdk.js';
+import { actionHash, evaluateRules, jwkThumbprint, limitsActionHash, limitsOutcomeActionHash, limitsOutcomeParams, nameOnlyDigest, policyActionHash, toolDefinitionDigest, unwrapUserParamValues } from './sdk.js';
 import type { ViaMandateCredential } from './sdk.js';
 import { buildDelegatedPoP, type ViaAgentKey } from './key-provider.js';
-import { outcomeParams, type AgentOutcomeKind } from './events.js';
+import { failureReason, outcomeParams, type ActionFailedReason, type AgentOutcomeKind } from './events.js';
 import type { CallAuthority, ChallengeGrant, CompiledLike, Evaluation, GuardTool, GuardVerifier, MandateRequestHint, VerifyOutcome } from './types.js';
 
 export type { GuardVerifier, VerifyOutcome } from './types.js';
@@ -335,11 +335,17 @@ export class ViaGuard {
   /**
    * The second half of `call`: report what became of a call `check` let run, `error` when the tool failed. Takes the
    * check itself, or its `decisionId` and `mandateId` kept by a hook that runs in another process.
+   *
+   * v0.4 §15.8.1 — under a v0.4 policy a failure is reported as a code (`tool_error`, `tool_timeout`,
+   * `tool_refused`) and the error's text is not sent at all: `reason` when the caller can tell which, else
+   * `failureReason(error)` reads it from the error's shape. A v0.3 verifier is sent the text, as before.
    */
-  async settle(checked: Pick<GuardCheck, 'decisionId' | 'mandateId'>, result: { error?: unknown } = {}): Promise<void> {
-    if (result.error === undefined) return this.report(checked.decisionId, checked.mandateId, 'completed');
-    const { error } = result;
-    return this.report(checked.decisionId, checked.mandateId, 'failed', error instanceof Error ? error.message : String(error));
+  async settle(checked: Pick<GuardCheck, 'decisionId' | 'mandateId'>, result: { error?: unknown; reason?: ActionFailedReason } = {}): Promise<void> {
+    const { error, reason } = result;
+    if (error === undefined && reason === undefined) return this.report(checked.decisionId, checked.mandateId, 'completed');
+    const said = (error as { message?: unknown } | null)?.message;
+    const text = error === undefined ? reason! : typeof said === 'string' ? said : String(error);
+    return this.report(checked.decisionId, checked.mandateId, 'failed', { text, reason: reason ?? failureReason(error) });
   }
 
   /**
@@ -381,17 +387,29 @@ export class ViaGuard {
   }
 
   /**
-   * v0.3 §2.1 — the outcome, under the authority the call was presented with: a fresh challenge, a fresh PoP. Under a
-   * v0.4 policy the proof binds `{ decisionEvent, outcome, error? }` (§15.8); for a verifier that decides the v0.3
-   * way, v0.3's `{ decisionEventId, … }`.
+   * v0.3 §2.1 — the outcome, under the authority the call was presented with: a fresh challenge, a fresh PoP.
+   *
+   * Under a v0.4 policy (§15.8) the proof binds `{ decisionEvent, outcome, error? }` over
+   * `JCS({ mandate | policy, action: "report_outcome", params, noTool: true })` (§15.3), and a failure's `error` is
+   * its code (§15.8.1), never the tool's text. For a verifier that decides the v0.3 way: v0.3's
+   * `{ decisionEventId, … }`, v0.3's hash, and the error as the tool gave it.
    */
-  private async report(decisionId: string | undefined, mandateId: string | undefined, outcome: AgentOutcomeKind, error?: string): Promise<void> {
+  private async report(
+    decisionId: string | undefined,
+    mandateId: string | undefined,
+    outcome: AgentOutcomeKind,
+    failure?: { text: string; reason: ActionFailedReason },
+  ): Promise<void> {
     if (!decisionId) return;
     const { verifier, agentDid, agentKey } = this.opts;
-    const reported = { decisionEvent: decisionId, outcome, ...(error ? { error } : {}), now: this.opts.now?.() };
+    const reported = (limits: boolean) => {
+      const error = failure && (limits ? failure.reason : failure.text);
+      return { decisionEvent: decisionId, outcome, ...(error ? { error } : {}), now: this.opts.now?.() };
+    };
     // Humanos holds the key: it challenges and signs the report itself.
     if (!agentKey) {
-      await verifier.reportOutcome({ agentDid, ...(mandateId ? { mandate: mandateId } : {}), ...reported });
+      const limits = (await this.policyVersion()) !== '0.3';
+      await verifier.reportOutcome({ agentDid, ...(mandateId ? { mandate: mandateId } : {}), ...reported(limits) });
       return;
     }
     // Twice at most: a nonce past its end is never signed over and sent (§15.11); a new challenge is asked for.
@@ -401,10 +419,18 @@ export class ViaGuard {
       if (this.ended(ch)) continue;
       const authority = this.authority(ch, mandateId);
       if (!authority) return;
-      const params = ch.specVersion === '0.3' ? outcomeParams(decisionId, outcome, error) : limitsOutcomeParams(decisionId, outcome, error);
-      const pop = await this.sign(agentKey, ch, this.hash(authority, 'report_outcome', params));
+      const limits = ch.specVersion !== '0.3';
+      const sent = reported(limits);
+      const hash = limits
+        ? limitsOutcomeActionHash(
+            authority.mandate ? { mandate: authority.mandate } : { policy: authority.policy! },
+            'report_outcome',
+            limitsOutcomeParams(decisionId, outcome, sent.error),
+          )
+        : this.hash(authority, 'report_outcome', outcomeParams(decisionId, outcome, sent.error));
+      const pop = await this.sign(agentKey, ch, hash);
       if (this.ended(ch)) continue;
-      await verifier.reportOutcome({ ...authority, ...reported, pop });
+      await verifier.reportOutcome({ ...authority, ...sent, pop });
       return;
     }
   }
@@ -513,8 +539,8 @@ export class ViaGuard {
   }
 
   /**
-   * v0.3's `action_hash`, `JCS({ mandateId | policy, action, params })`: a call a v0.3 verifier decides, and every
-   * outcome report, which names no definition (the protocol SDK checks a report's proof this way under v0.4 too).
+   * v0.3's `action_hash`, `JCS({ mandateId | policy, action, params })`: a call a v0.3 verifier decides, and an
+   * outcome reported to one. Nothing under a v0.4 policy is signed this way (§15.3).
    */
   private hash(authority: CallAuthority, action: string, params: Record<string, unknown>): string {
     return authority.mandate ? actionHash(authority.mandate, action, params) : policyActionHash(authority.policy!, action, params);

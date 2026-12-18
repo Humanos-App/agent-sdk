@@ -14,6 +14,7 @@
  * through unchecked.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ActionFailedReason } from '../events.js';
 import type { ViaGuard, GuardCheck } from '../guard.js';
 import { guardTool, type DeclaredTool } from './declare.js';
 import { callProofExtra } from './proxy.js';
@@ -238,12 +239,13 @@ function governTransport<T extends McpTransportLike>(deps: ViaMcpDeps, service: 
 const REFETCH_TIMEOUT_MS = 10_000;
 
 /** What became of a call, from the server's answer: an error response or an `isError` result is a failure. */
-function failureOf(message: JsonRpcMessage): { error?: string } {
-  if (message.error) return { error: (message.error as { message?: string }).message ?? 'the server answered with an error' };
+function failureOf(message: JsonRpcMessage): { error?: unknown; reason?: ActionFailedReason } {
+  // An error response is read by its shape (a timeout's code); an `isError` result is the tool declining the call.
+  if (message.error) return { error: { message: 'the server answered with an error', ...(message.error as object) } };
   const result = message.result as { isError?: boolean; content?: { type: string; text?: string }[] } | undefined;
   if (!result?.isError) return {};
   const text = (result.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n');
-  return { error: text || 'the tool reported an error' };
+  return { error: text || 'the tool reported an error', reason: 'tool_refused' };
 }
 
 /** The command a routed stdio entry runs: the governing proxy, from the project's own install. */

@@ -19,6 +19,19 @@
     names. For one release both read `mandateId` and `decisionEventId` in a call as `mandate` and `decisionEvent`.
   - The guard's own results keep their names: `GuardCheck.mandateId`, `GuardCheck.decisionId`,
     `ViaDeniedError.mandateId`.
+- **An outcome report's proof under a v0.4 policy (v0.4 §15.3).** Built on the `@humanos-ai/via-sdk` v0.4 build
+  `2026-12-18b`. The guard signs a report over the protocol SDK's `limitsOutcomeActionHash`,
+  `JCS({ mandate | policy, action: "report_outcome", params, noTool: true })`, in place of v0.3's wrapper
+  (`mandateId`, or no fourth member). `createLimitsTestVerifier` checks a report's proof that way
+  (`verifyAgentBinding`, `noTool: true`), spends its nonce, and refuses one signed the old way
+  (`action_hash_mismatch`) and one with no proof. Breaking for a verifier that checked a v0.4 report the old way. A
+  v0.3 verifier is signed for as before.
+- **A failed outcome is a code, never the tool's text (v0.4 §15.8.1).** Under a v0.4 policy the report's `error` is
+  one of the protocol SDK's `ACTION_FAILED_REASONS`: `tool_timeout` (an abort, a timeout, HTTP 408 or 504),
+  `tool_refused` (an MCP `isError` result, an HTTP 4xx) or `tool_error`. The tool's message is not sent at all; the
+  caller still gets the tool's own error or answer. New: `failureReason(error)`, the type `ActionFailedReason`, and
+  `settle(checked, { error?, reason? })` for a caller that knows the code. A v0.3 verifier is sent the text, as
+  before.
 - **A tool that changed is fetched again (v0.4 §15.7.2).** A call refused `tool_changed` fetches the tool's
   definition again and is presented once more, with a fresh challenge and proof: the connection wrapper and the
   proxy list the server again, the AI SDK, LangChain and Claude Agent SDK adapters describe the tool again, the

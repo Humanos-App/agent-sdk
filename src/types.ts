@@ -143,6 +143,10 @@ export interface ReportOutcomeInput extends CallAuthority {
   /** The URN of the event that recorded the decision (v0.4 §15.8; v0.3's wire wrote it `decisionEventId`). */
   decisionEvent: string;
   outcome: 'completed' | 'failed';
+  /**
+   * A failure. Under a v0.4 policy its code, one of `ACTION_FAILED_REASONS` (v0.4 §15.8.1), which the gateway signs
+   * as the event's `reason`: the tool's own text is never sent. To a v0.3 verifier, the error as the tool gave it.
+   */
   error?: string;
   /** As on `VerifyInput`: absent when Humanos holds the agent's key. */
   pop?: string;

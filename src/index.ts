@@ -37,8 +37,8 @@ export { MiniPlatformClient, delegationParams } from './client.js';
 export type { JoinResult } from './client.js';
 
 // Two-phase outcome kinds (ACTION_COMPLETED / ACTION_FAILED).
-export { AGENT_OUTCOME_EVENTS, asEventType, outcomeParams } from './events.js';
-export type { AgentOutcomeKind } from './events.js';
+export { AGENT_OUTCOME_EVENTS, asEventType, outcomeParams, failureReason } from './events.js';
+export type { AgentOutcomeKind, ActionFailedReason } from './events.js';
 
 // The MCP connector — govern any MCP-speaking app without changing it.
 export { startViaMcpServer, defaultPlainReason } from './mcp/server.js';
