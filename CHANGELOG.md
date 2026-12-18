@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **v0.4 names, settled before release 1 (VIA v0.4 §15.11, §15.8).** Built on the `@humanos-ai/via-sdk` v0.4 build
+  of 2026-12-18. Breaking for a `GuardVerifier` of your own and for code that reads these names:
+  - `VerifyInput.toolHash` is `toolDigest`; `CallAuthority.mandateId` (so `VerifyInput`, `ReportOutcomeInput` and
+    `challenge`'s input) is `mandate`; `ReportOutcomeInput.decisionEventId` is `decisionEvent`.
+  - `VerifyOutcome.decisionEventId` is `decisionEvent` (v0.3's name is still read from a v0.3 answer);
+    `toolProven: false` is `toolUnproven: true`; `reviewed` is `review { id?, version?, verdict }`; an evaluation
+    under a v0.4 policy is `{ in, app?, tool?, expression, passed, reason? }`.
+  - `ChallengeGrant.exp` is the nonce's end; `ttl` is optional and read only from a verifier that sends no `exp`.
+  - `RequestedTool.hash` is `digest` (`toolLimits` writes it); `AgentPolicy.tools[].hash` is `digest`; a `limits`
+    mandate request takes no `maxAttestationStaleness` (a v0.4 mandate carries none).
+  - Re-exported from the protocol SDK: `toolDefinitionDigest`, `nameOnlyDigest` (were `toolDefinitionHash`,
+    `nameOnlyHash`), `limitsOutcomeParams`, `Review`, `ReviewVerdict` (was `ReviewerPart`).
+  - `createLimitsTestVerifier` records `LimitsTestDecision { decisionEvent, mandate, toolDigest }` and
+    `LimitsTestOutcome { decisionEvent }`, and its challenge carries `exp`. `createTestVerifier` (v0.3) keeps its
+    names. For one release both read `mandateId` and `decisionEventId` in a call as `mandate` and `decisionEvent`.
+  - The guard's own results keep their names: `GuardCheck.mandateId`, `GuardCheck.decisionId`,
+    `ViaDeniedError.mandateId`.
+- **A tool that changed is fetched again (v0.4 §15.7.2).** A call refused `tool_changed` fetches the tool's
+  definition again and is presented once more, with a fresh challenge and proof: the connection wrapper and the
+  proxy list the server again, the AI SDK, LangChain and Claude Agent SDK adapters describe the tool again, the
+  guard asks its `tools` again. `check` and `call` take `refetch`. No retry when the definition came back the same,
+  when the retry is refused, or where a hook was handed only a name.
+- **A refusal's next step (v0.4 §15.8).** `nextStep` and `LIMITS_REFUSALS` cover the seventeen codes a v0.4 policy
+  answers; `refusalText` and the adapters' words end with the step in place of a fixed "Do not retry".
+  `ViaDeniedError.outcome` is the verifier's answer. `policy_denied` and `semantic_review` are still read.
+- The guard sends no proof made with a nonce past the challenge's end: it asks for a new challenge, once, and
+  refuses the call `nonce_expired` itself if that one has ended too.
+- A mandate request writes an input by its bare name and refuses an operator v0.4 dropped (`every_in`, …) before
+  anything is sent.
 - `@humanos-ai/via-sdk` is a dependency, pinned to `0.8.1` (was the peer `^0.8.1`): `npm install @humanos-ai/agent-sdk`
   installs it, and an agent runs the protocol code this release was tested on. An agent that installs via-sdk itself
   at another version gets its own copy beside this one, which is harmless: the SDK passes only plain data across.

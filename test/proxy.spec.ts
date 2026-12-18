@@ -96,7 +96,7 @@ function humanos(held: StandinMandate[] = [SLACK_MANDATE, GMAIL_MANDATE], policy
     if (effect === 'allow') return { decision: 'allow', ...lane, ...(set ? {} : { enforcement: 'none' }), decisionEventId: `urn:via:event:p-${verified.length}` };
     if (effect === 'deny') return { decision: 'deny', reason: 'policy_denied', ...lane };
     const under = typeof effect === 'object' ? { under: [{ id: effect.under }] } : {};
-    const h = held.find((x) => x.mandate.id === args.mandateId);
+    const h = held.find((x) => x.mandate.id === args.mandate);
     if (!h || (typeof effect === 'object' && h.action?.urn !== effect.under)) return { decision: 'deny', reason: 'mandate_required', ...lane, ...under };
     const rules = ((h.action?.content ?? {}) as { rules?: never }).rules ?? [];
     const r = evaluateRules(rules, { userParams: unwrapUserParamValues(h.mandate.credentialSubject.mandate.userParams as never), executionParams: args.params } as never);
@@ -134,7 +134,7 @@ function humanos(held: StandinMandate[] = [SLACK_MANDATE, GMAIL_MANDATE], policy
         });
       }
       // Every organization has a policy (v0 at the least): every challenge names it.
-      if (name === 'challenge') return answer({ nonce: `n-${++n}`, aud: 'did:web:org', ttl: 60, iat: 1_757_160_000, policy: POLICY_URN, specVersion: '0.3' });
+      if (name === 'challenge') return answer({ nonce: `n-${++n}`, aud: 'did:web:org', ttl: 60, iat: Math.floor(Date.now() / 1000), policy: POLICY_URN, specVersion: '0.3' });
       if (name === 'report_outcome') { reported.push(args); return answer({ recorded: { id: `urn:via:event:o-${reported.length}` } }); }
       if (name === 'verify') {
         verified.push(args);
@@ -196,7 +196,7 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
     const { call, slack, h } = await setup();
     expect(await call('slack_send_message', { channel_id: 'C-OK', message: 'hi' })).toEqual({ text: 'Slack.slack_send_message ok', isError: false });
     expect(slack.journal).toEqual([{ tool: 'slack_send_message', args: { channel_id: 'C-OK', message: 'hi' } }]);
-    expect(h.verified[0]).toMatchObject({ mandateId: 'urn:via:credential:slack', tool: 'slack_send_message' });
+    expect(h.verified[0]).toMatchObject({ mandate: 'urn:via:credential:slack', tool: 'slack_send_message' });
     expect(h.reported[0]).toMatchObject({ outcome: 'completed' });
   });
 
@@ -220,7 +220,7 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
   it('picks the mandate per call: Gmail\'s runs under the Gmail mandate, every recipient checked', async () => {
     const { call, gmail, h } = await setup();
     expect((await call('send_message', { to: ['ana@h.test'], subject: 's', body: 'b' })).isError).toBe(false);
-    expect(h.verified.at(-1)).toMatchObject({ mandateId: 'urn:via:credential:gmail' });
+    expect(h.verified.at(-1)).toMatchObject({ mandate: 'urn:via:credential:gmail' });
     expect((await call('send_message', { to: ['ana@h.test', 'x@elsewhere.test'], subject: 's', body: 'b' })).isError).toBe(true);
     expect(gmail.journal).toHaveLength(1);
   });
@@ -229,7 +229,7 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
     const { call, h } = await setup({ policy: { slack_search_users: 'allow' } });
     expect((await call('slack_search_users', { query: 'ana' })).isError).toBe(false);
     expect(h.verified[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy' });
-    expect(h.verified[0]).not.toHaveProperty('mandateId');
+    expect(h.verified[0]).not.toHaveProperty('mandate');
   });
 
   it('reads the policy and the mandates once at start, and again on a mandate_required: a mandate a person has just granted is presented', async () => {
@@ -237,7 +237,7 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
     expect(h.reads).toEqual({ get_policy: 1, get_mandate: 1 });
     h.held.push(SLACK_MANDATE); // the person grants it after the proxy started
     expect(await call('slack_send_message', { channel_id: 'C-OK', message: 'hi' })).toEqual({ text: 'Slack.slack_send_message ok', isError: false });
-    expect(h.verified.map((v) => v.mandateId ?? v.policy)).toEqual([POLICY_URN, 'urn:via:credential:slack']);
+    expect(h.verified.map((v) => v.mandate ?? v.policy)).toEqual([POLICY_URN, 'urn:via:credential:slack']);
     expect(h.reads).toEqual({ get_policy: 2, get_mandate: 2 });
     expect(slack.journal).toHaveLength(1);
   });
@@ -246,7 +246,7 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
     const GMAIL_2 = { ...GMAIL_MANDATE, mandate: { ...GMAIL_MANDATE.mandate, id: 'urn:via:credential:gmail-2' }, action: { ...GMAIL_MANDATE.action, urn: 'urn:via:action:gmail-2' } };
     const { call, h } = await setup({ held: [GMAIL_MANDATE, GMAIL_2], policy: { send_message: { under: 'urn:via:action:gmail-2' } } });
     expect((await call('send_message', { to: ['ana@h.test'], subject: 's', body: 'b' })).isError).toBe(false);
-    expect(h.verified.map((v) => v.mandateId)).toEqual(['urn:via:credential:gmail', 'urn:via:credential:gmail-2']);
+    expect(h.verified.map((v) => v.mandate)).toEqual(['urn:via:credential:gmail', 'urn:via:credential:gmail-2']);
   });
 
   it('decorateCall: what it returns rides the call as _meta — it is given the decision, and runs only for a call that will be sent', async () => {
@@ -333,8 +333,8 @@ describe('a call the policy decides alone (v0.3 §21.3)', () => {
     expect(await call('slack_create_canvas', { title: 'Q4' })).toEqual({ text: 'Slack.slack_create_canvas ok', isError: false });
     expect(slack.journal).toEqual([{ tool: 'slack_create_canvas', args: { title: 'Q4' } }]);
     expect(h.verified[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy', tool: 'slack_create_canvas' });
-    expect(h.verified[0]).not.toHaveProperty('mandateId');
-    expect(h.reported[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy', outcome: 'completed', decisionEventId: 'urn:via:event:p-1' });
+    expect(h.verified[0]).not.toHaveProperty('mandate');
+    expect(h.reported[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy', outcome: 'completed', decisionEvent: 'urn:via:event:p-1' });
   });
 
   it('a tool the policy sets nothing for gets its default: allowed, it runs', async () => {

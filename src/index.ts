@@ -29,8 +29,8 @@ export {
 export type { ViaAgentKey, StoredKey, ConfinementEvidence, Assurance, Binding } from './key-provider.js';
 
 // The PEP — every tool call: the mandate it presents, if any → challenge → PoP → verify → execute/refuse.
-export { ViaGuard, ViaDeniedError } from './guard.js';
-export type { GuardOptions, GuardCallOutcome, GuardCallContext, GuardCheck, CallMandate, MandateSource } from './guard.js';
+export { ViaGuard, ViaDeniedError, challengeEnd } from './guard.js';
+export type { GuardOptions, GuardCallOptions, GuardCallOutcome, GuardCallContext, GuardCheck, CallMandate, MandateSource, RefetchTool } from './guard.js';
 
 // The platform transport + the delegation ceremony.
 export { MiniPlatformClient, delegationParams } from './client.js';
@@ -42,6 +42,9 @@ export type { AgentOutcomeKind } from './events.js';
 
 // The MCP connector — govern any MCP-speaking app without changing it.
 export { startViaMcpServer, defaultPlainReason } from './mcp/server.js';
+// A refusal's code (v0.4 §15.8), why in plain words, and the agent's next step.
+export { LIMITS_REFUSALS, nextStep } from './mcp/refusal.js';
+export type { Refused } from './mcp/refusal.js';
 export type { ViaMcpConfig, ViaMcpServer, JsonRpcMessage } from './mcp/server.js';
 export { createStdioTransport } from './mcp/stdio.js';
 

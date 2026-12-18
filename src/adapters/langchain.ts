@@ -64,7 +64,7 @@ export async function langchain(from?: Via | ViaOptions): Promise<LangChainHuman
   const fromServer = new Map<string, { service: string; tool: string }>();
   const servers = new Set<string>();
   const named = (name: string, service: string) => fromServer.get(name) ?? { service, tool: name };
-  /** Each tool as it was described, by its service and name: what a call's hash is over (v0.4 §15.3). */
+  /** Each tool as it was described, by its service and name: what a call's digest is over (v0.4 §15.3). */
   const described = new Map<string, DeclaredTool>();
   const asGuarded = (n: { service: string; tool: string }) => guardTool(n.service, n.tool, described.get(`${n.service}\u0000${n.tool}`));
 
@@ -73,6 +73,21 @@ export async function langchain(from?: Via | ViaOptions): Promise<LangChainHuman
       const n = named(t.name, service);
       return { name: n.tool, service: n.service, ...(n.tool !== t.name ? { calledAs: t.name } : {}), ...(t.description ? { description: t.description } : {}), inputSchema: toJsonSchema(t.schema as never) as Record<string, unknown> };
     });
+  /**
+   * v0.4 §15.7.2 — refused `tool_changed`: the tool is described again from the tool object LangChain holds, which is
+   * where this adapter gets its tools, and declared. Nothing where the call came with no tool object (one registered
+   * while the agent runs): there is then nothing to fetch, and the refusal stands.
+   */
+  const refetch = (t: StructuredToolInterface | undefined, service: string) =>
+    t && typeof t.name === 'string' && 'schema' in t
+      ? () => {
+          const again = describe([t], service)[0];
+          if (!again) return undefined;
+          described.set(`${again.service}\u0000${again.name}`, again);
+          void v.tools.add([again]).catch(() => {});
+          return guardTool(again.service, again.name, again);
+        }
+      : undefined;
   /** Declared here unless the proxy a routed server runs behind declares it. */
   const declare = (tools: Tools, service: string) => {
     const own = tools.filter((t) => { const n = named(t.name, service); return !v.mcp.checks(n.service, n.tool); });
@@ -97,7 +112,7 @@ export async function langchain(from?: Via | ViaOptions): Promise<LangChainHuman
         const { name, args, id } = request.toolCall;
         const n = named(name, service);
         if (v.mcp.checks(n.service, n.tool)) return handler(request); // the proxy in front of its server checks it
-        const call = await checkCall(v, n.tool, (args ?? {}) as Record<string, unknown>, asGuarded(n));
+        const call = await checkCall(v, n.tool, (args ?? {}) as Record<string, unknown>, asGuarded(n), refetch(request.tool as StructuredToolInterface | undefined, service));
         // A refusal is the tool's answer, an error ToolMessage the model reads; the tool never runs.
         if (!call.ok) return new ToolMessage({ content: call.message, tool_call_id: id ?? '', name, status: 'error' });
         return runAndSettle(v, call.checked, () => handler(request), toolMessageFailure);
@@ -112,7 +127,7 @@ export async function langchain(from?: Via | ViaOptions): Promise<LangChainHuman
       if (v.mcp.checks(n.service, n.tool)) return t;
       return tool(
         async (input: Record<string, unknown>, config) => {
-          const call = await checkCall(v, n.tool, input ?? {}, asGuarded(n));
+          const call = await checkCall(v, n.tool, input ?? {}, asGuarded(n), refetch(t, service));
           if (!call.ok) throw refusalError(call); // the ToolNode hands the model the error's words
           return runAndSettle(v, call.checked, () => t.invoke(input, config), toolMessageFailure);
         },

@@ -58,8 +58,8 @@ describe('createTestVerifier', () => {
       return buildDelegatedPoP({ cnf: { jkt: jwkThumbprint(k.publicJwk) }, aud: 'x', nonce, iat: 1, action_hash: actionHash(t.mandate.id, 'pay', params) }, k.sign);
     };
     const params = { tool: 'pay', amount: 1 };
-    const call = { agentDid: AGENT, mandateId: t.mandate.id, tool: 'pay', params };
-    const nonce = async () => grantOf(await t.verifier.challenge({ agentDid: AGENT, mandateId: t.mandate.id })).nonce;
+    const call = { agentDid: AGENT, mandate: t.mandate.id, tool: 'pay', params };
+    const nonce = async () => grantOf(await t.verifier.challenge({ agentDid: AGENT, mandate: t.mandate.id })).nonce;
 
     expect((await t.verifier.verify({ ...call, pop: await pop(other, await nonce(), params) })).reason).toBe('pop_invalid');
     expect((await t.verifier.verify({ ...call, pop: await pop(key, await nonce(), { tool: 'pay', amount: 2 }) })).reason).toBe('pop_invalid');
@@ -84,7 +84,7 @@ describe('createTestVerifier', () => {
 
   it('answers a challenge as §16.11 does: its life in seconds, from iat, naming no policy when it has none', async () => {
     const { t } = await setup();
-    const grant = grantOf(await t.verifier.challenge({ agentDid: AGENT, mandateId: t.mandate.id }));
+    const grant = grantOf(await t.verifier.challenge({ agentDid: AGENT, mandate: t.mandate.id }));
     expect(grant).toEqual({ nonce: expect.any(String), aud: 'did:web:verifier.test', ttl: 60, iat: expect.any(Number), specVersion: '0.3' });
     expect(Math.abs(grant.iat - Date.now() / 1000)).toBeLessThan(5);
   });

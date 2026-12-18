@@ -15,6 +15,7 @@ import { MiniPlatformClient } from '../client.js';
 import { ViaGuard, ViaDeniedError } from '../guard.js';
 import { attestedKey, type ViaAgentKey } from '../key-provider.js';
 import type { ExposurePolicy, McpTool, McpToolsList } from '../types.js';
+import { defaultPlainReason } from './refusal.js';
 
 export interface JsonRpcMessage {
   jsonrpc?: string;
@@ -25,33 +26,8 @@ export interface JsonRpcMessage {
   error?: unknown;
 }
 
-/** Plain-language "why blocked" for the model to relay to the user. */
-export function defaultPlainReason(r?: string): string {
-  if (!r) return 'blocked by policy';
-  if (r.startsWith('execution_params_invalid:unmanifested_tool')) return 'this action is not one the connector is allowed to take';
-  if (r.startsWith('execution_params_invalid')) return 'the request was not valid';
-  return ({
-    rule_failed: 'it breaks a company rule (e.g. over the spending limit)',
-    exposure_cap_exceeded: 'it would exceed the daily budget',
-    credential_revoked: 'the connector’s permission has been switched off',
-    agent_assurance_insufficient: 'this device is not trusted enough for that action',
-    // v0.3 actor gates
-    actor_suspended: 'the connector is SUSPENDED — ask the operator to resume it on the dashboard',
-    actor_retired: 'the connector has been retired',
-    agent_key_revoked: 'the connector’s key has been revoked',
-    actor_snapshot_stale: 'the connector’s identity record is stale and was refused',
-    // v0.3 §0.6.1 — the tools an action covers
-    tool_not_covered: 'this tool is not one the permission covers',
-    required_param_missing: 'a value a rule needs to check was left out',
-    // v0.3 §21 — the organization's policy
-    policy_denied: 'the organization’s policy does not allow it',
-    mandate_required: 'it needs a person’s permission, and none covers it',
-    stepup_required: 'it needs an approval nobody is named to give',
-    // v0.3 delegation
-    tool_not_delegated: 'this action was not delegated to this sub-agent',
-    parent_not_active: 'the delegating parent’s permission is no longer active',
-  })[r] ?? `blocked (${r})`;
-}
+// Plain-language "why blocked" for the model to relay to the user: kept here for the code that imports it from this module.
+export { defaultPlainReason };
 
 export interface ViaMcpServer {
   name: string;

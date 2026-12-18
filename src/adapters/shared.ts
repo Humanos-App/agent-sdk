@@ -4,12 +4,12 @@
  * stdio MCP entries behind the proxy. Each adapter only maps these onto its framework's shapes (a thrown error, an
  * error `ToolMessage`, a hook's deny), so every framework refuses the same way.
  */
-import { ViaDeniedError, type GuardCheck } from '../guard.js';
+import { ViaDeniedError, type GuardCheck, type RefetchTool } from '../guard.js';
 import { guardTool } from '../mcp/declare.js';
 import type { GuardTool } from '../types.js';
 
 export { guardTool };
-import { defaultPlainReason } from '../mcp/server.js';
+import { defaultPlainReason, nextStep, type Refused } from '../mcp/refusal.js';
 import { runChecked } from '../mcp/transport.js';
 import { via, type Via, type ViaOptions } from '../via.js';
 
@@ -20,9 +20,13 @@ export async function viaFrom(from?: Via | ViaOptions): Promise<Via> {
   return isVia(from) ? from : via(from);
 }
 
-/** The words a framework hands the model when Humanos keeps a call: the reason's code, so the agent can act on it, and its plain sense. */
-export function blocked(reason: string | undefined): string {
-  return `Blocked by Humanos (${reason ?? 'denied'}): ${defaultPlainReason(reason)}. Nothing was run. Do not retry.`;
+/**
+ * The words a framework hands the model when Humanos keeps a call: the reason's code, so the agent can act on it, its
+ * plain sense, and the next step for that code (v0.4 §15.8). `refused`: the check, for what the answer names.
+ */
+export function blocked(reason: string | undefined, refused: Refused = { reason }): string {
+  const detail = refused.outcome?.detail ? ` (${refused.outcome.detail})` : '';
+  return `Blocked by Humanos (${reason ?? 'denied'}): ${defaultPlainReason(reason)}${detail}. Nothing was run. ${nextStep(refused)}`;
 }
 
 /** The words when Humanos could not be asked: the call is refused, not let through. */
@@ -33,22 +37,28 @@ export function unreachable(error: unknown): string {
 /** A call's check: go on with `checked`, or the refusal's words (with the check when Humanos refused it, none when it could not be asked). */
 export type CallCheck = { ok: true; checked: GuardCheck } | { ok: false; message: string; checked?: GuardCheck };
 
-/** Check one call. Fails closed: a call Humanos cannot be asked about is refused, never let through. */
-export async function checkCall(v: Via, tool: string, args: Record<string, unknown>, named?: GuardTool): Promise<CallCheck> {
+/**
+ * Check one call. Fails closed: a call Humanos cannot be asked about is refused, never let through.
+ *
+ * `refetch` — how the adapter fetches the tool's definition again from its own source: asked once when the verifier
+ * answers `tool_changed`, and the call is then checked once more from the new definition (v0.4 §15.7.2). An adapter
+ * handed only a name passes none, and the refusal stands.
+ */
+export async function checkCall(v: Via, tool: string, args: Record<string, unknown>, named?: GuardTool, refetch?: RefetchTool): Promise<CallCheck> {
   let checked: GuardCheck;
   try {
-    checked = await v.guard.check(tool, args, named ? { named } : {});
+    checked = await v.guard.check(tool, args, { ...(named ? { named } : {}), ...(refetch ? { refetch } : {}) });
   } catch (e) {
     return { ok: false, message: unreachable(e) };
   }
-  return checked.proceed ? { ok: true, checked } : { ok: false, message: blocked(checked.reason), checked };
+  return checked.proceed ? { ok: true, checked } : { ok: false, message: blocked(checked.reason, checked), checked };
 }
 
 /** A refusal as an error a framework throws: a `ViaDeniedError` with the refusal's words when Humanos refused, else an `Error`. */
 export function refusalError(refused: Extract<CallCheck, { ok: false }>): Error {
   if (!refused.checked) return new Error(refused.message);
-  const { reason, evaluations, under, mandateId, request } = refused.checked;
-  const denied = new ViaDeniedError(reason, evaluations, under, mandateId, request);
+  const { reason, evaluations, under, mandateId, request, outcome } = refused.checked;
+  const denied = new ViaDeniedError(reason, evaluations, under, mandateId, request, outcome);
   denied.message = refused.message;
   return denied;
 }

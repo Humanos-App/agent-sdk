@@ -5,7 +5,7 @@
  * Three tool calls map onto the three seam methods, each naming the agent. Two things about the
  * mapping are deliberate:
  *
- *  - **`verify` sends the mandate's ID, never the mandate.** The platform is the store; it loads
+ *  - **`verify` sends the mandate's URN (`mandate`), never the mandate.** The platform is the store; it loads
  *    its own copy, scoped to the organization the API key belongs to. A presented copy would be
  *    redundant at best and, tampered, a thing the verifier would have to distrust anyway.
  *  - **No `pop` when Humanos holds the agent's key** (v0.3 §16.14): the connector challenges and signs for the agent
@@ -48,9 +48,9 @@ function parse<T>(tool: string, text: string): T {
 /** A refusal the connector states as `<reason>: <sentence>`: a decision about the agent, not a fault. */
 const REFUSAL = /^([a-z][a-z0-9_]*): /;
 
-/** The authority a call names on the wire: the mandate's id, or with none the policy. */
-const authorityOf = (input: { mandateId?: string; policy?: string }): Record<string, string> =>
-  input.mandateId ? { mandateId: input.mandateId } : input.policy ? { policy: input.policy } : {};
+/** The authority a call names on the wire (v0.4 §15.8): the mandate, by its URN, or with none the policy. */
+const authorityOf = (input: { mandate?: string; policy?: string }): Record<string, string> =>
+  input.mandate ? { mandate: input.mandate } : input.policy ? { policy: input.policy } : {};
 
 export class McpGuardVerifier implements GuardVerifier {
   constructor(private readonly client: ViaMcpClient) {}
@@ -59,8 +59,8 @@ export class McpGuardVerifier implements GuardVerifier {
    * The challenge for one call of the agent, naming the organization's policy. An agent the connector refuses to
    * challenge (`actor_unresolvable: …`, its operator walk reaching no organization) is answered `refused`.
    */
-  async challenge(input: { agentDid: string; mandateId?: string }): Promise<ChallengeGrant | { refused: string }> {
-    const r = await this.client.callTool('challenge', { agentDid: input.agentDid, ...(input.mandateId ? { mandateId: input.mandateId } : {}) });
+  async challenge(input: { agentDid: string; mandate?: string }): Promise<ChallengeGrant | { refused: string }> {
+    const r = await this.client.callTool('challenge', { agentDid: input.agentDid, ...(input.mandate ? { mandate: input.mandate } : {}) });
     if (r.isError) {
       const refused = REFUSAL.exec(r.text)?.[1];
       if (refused) return { refused };
@@ -77,9 +77,9 @@ export class McpGuardVerifier implements GuardVerifier {
       params: input.params,
       ...(input.pop ? { pop: input.pop } : {}),
       ...(input.audience ? { audience: input.audience } : {}),
-      // v0.4 §15.3 — under a v0.4 policy: the hash of the definition the call was made from. Sent even when empty,
+      // v0.4 §15.3 — under a v0.4 policy: the digest of the definition the call was made from. Sent even when empty,
       // so a call that names no definition is refused by the verifier, not by an argument's absence.
-      ...(input.toolHash !== undefined ? { toolHash: input.toolHash } : {}),
+      ...(input.toolDigest !== undefined ? { toolDigest: input.toolDigest } : {}),
     });
     if (r.isError) throw new McpVerifierError('verify', r.text);
     return parse<VerifyOutcome>('verify', r.text);
@@ -97,7 +97,7 @@ export class McpGuardVerifier implements GuardVerifier {
     const r = await this.client.callTool('report_outcome', {
       agentDid: input.agentDid,
       ...authorityOf(input),
-      decisionEventId: input.decisionEventId,
+      decisionEvent: input.decisionEvent,
       outcome: input.outcome,
       ...(input.error ? { error: input.error } : {}),
       ...(input.pop ? { pop: input.pop } : {}),
@@ -155,7 +155,7 @@ export interface AgentPolicy {
   specVersion?: string;
   /** A refusal every call meets whatever the tool (`actor_suspended`, …); absent when the agent may act. */
   standing?: string;
-  /** v0.3 §21.1 — `default`: what a tool no entry sets gets; under a v0.4 policy `mandate` or `deny`, never `allow`. */
+  /** `default`: what a tool no entry names gets (v0.3 §21.1; v0.4 §15.1: `allow`, `deny` or `mandate`). */
   policy: { id: string; version: number; default: 'allow' | 'deny' | 'mandate' } | null;
   /** v0.4 — the limits on every call of this agent, whatever the tool. */
   rules?: AgentLimitRule[];
@@ -167,15 +167,17 @@ export interface AgentPolicy {
     meaning?: string;
     /** v0.4 §15.3 — the tool's key (`server/name`, `own/name` for a tool declared under no service). */
     key?: string;
-    /** v0.4 §15.3 — the hash of the definition a member reviewed: what a call's `toolHash` must be. */
-    hash?: string;
+    /** v0.4 §15.3 — the digest of the definition a member reviewed: what a call's `toolDigest` must be. */
+    digest?: string;
     version?: number;
     nameOnly?: true;
     /** v0.4 — the limits on this agent's calls of the tool. */
     rules?: AgentLimitRule[];
     /** v0.4 §15.6 — a mandate covers it only for one call. */
     oneCall?: true;
-    /** v0.4 §15.2 — no call under a mandate without the reviewer's agreement. */
+    /** v0.4 §15.2 — no call under a mandate without the reviewer's agreement (the policy's flag, §15.11). */
+    reviewerRequired?: true;
+    /** The same, as a connector built before 2026-12-18 answers it. */
     reviewer?: 'required';
     /** v0.4 §14.3 — per parameter, the kinds of personal data that may be filled into it. */
     fill?: Record<string, string | string[]>;

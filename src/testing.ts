@@ -18,6 +18,20 @@ import { outcomeParams } from './events.js';
 import type { ViaAgentKey } from './key-provider.js';
 import type { CallAuthority, CompiledLike, GuardVerifier, VerifyOutcome } from './types.js';
 
+/**
+ * For one release: a caller that still writes v0.3's input names (`mandateId`, `decisionEventId`) is read as writing
+ * `mandate` and `decisionEvent` (v0.4 §15.8), as the connector's own tools read them. Read old, write new.
+ */
+function renamed<T extends object>(input: T): T {
+  const { mandateId, decisionEventId, ...rest } = input as T & { mandateId?: string; decisionEventId?: string };
+  const now = rest as { mandate?: string; decisionEvent?: string };
+  return {
+    ...rest,
+    ...(now.mandate === undefined && mandateId !== undefined ? { mandate: mandateId } : {}),
+    ...(now.decisionEvent === undefined && decisionEventId !== undefined ? { decisionEvent: decisionEventId } : {}),
+  } as T;
+}
+
 export { evaluateRules, validateCelExpression };
 
 export type TestRule = Pick<ActionRule, 'name' | 'expression'> & Partial<Pick<ActionRule, 'description' | 'appliesTo' | 'requires'>>;
@@ -100,7 +114,7 @@ export function createTestVerifier(opts: TestVerifierOptions): {
     const p = d.payload as { nonce?: string; action_hash?: string; cnf?: { jkt?: string } };
     if (p.cnf?.jkt !== jkt || !(await verifyPoPSignature(pop, agentKey.publicJwk))) return false;
     if (!p.nonce || !nonces.delete(p.nonce)) return false;
-    if (authority.mandateId) return authority.mandateId === mandate.id && p.action_hash === actionHash(mandate.id, action, params);
+    if (authority.mandate) return authority.mandate === mandate.id && p.action_hash === actionHash(mandate.id, action, params);
     return authority.policy === TEST_POLICY && p.action_hash === policyActionHash(TEST_POLICY, action, params);
   }
 
@@ -127,19 +141,22 @@ export function createTestVerifier(opts: TestVerifierOptions): {
     challenge: () => {
       const nonce = randomUUID();
       nonces.add(nonce);
+      // A v0.3 verifier: its challenge states a life (`ttl`), not an end.
       return { nonce, aud: 'did:web:verifier.test', ttl: 60, iat: Math.floor(Date.now() / 1000), ...(opts.policy ? { policy: TEST_POLICY } : {}), specVersion: '0.3' };
     },
     // This double decides the v0.3 way (rules of an action), and says so: the guard writes a call for it that way.
     policyVersion: () => '0.3',
-    verify: async ({ tool, params, pop, ...authority }) => {
-      const answer = (o: Omit<VerifyOutcome, 'decisionEventId'>) => record(tool, authority.mandateId, { ...o, decisionEventId: eventId() });
+    verify: async (input) => {
+      const { tool, params, pop, ...authority } = renamed(input);
+      // It answers as v0.3 does: the decision's event under `decisionEventId`.
+      const answer = (o: Omit<VerifyOutcome, 'decisionEventId'>) => record(tool, authority.mandate, { ...o, decisionEventId: eventId() });
       if (!(await popOk(pop, authority, tool, params))) return answer({ decision: 'deny', reason: 'pop_invalid', evaluations: [] });
       const { access, unset } = accessOf(tool);
       const byDefault = unset ? { unset } : {};
       // A mandate presented for a tool the policy does not leave to one is ignored (v0.3 §21.3).
       if (access === 'allow') return answer({ decision: 'allow', evaluations: [], enforcement: unset ? 'none' : 'policy', ...byDefault });
       if (access === 'deny') return answer({ decision: 'deny', reason: 'policy_denied', evaluations: [], enforcement: 'policy', ...byDefault });
-      if (!authority.mandateId) return answer({ decision: 'deny', reason: 'mandate_required', evaluations: [], enforcement: 'policy' });
+      if (!authority.mandate) return answer({ decision: 'deny', reason: 'mandate_required', evaluations: [], enforcement: 'policy' });
       const { decision, evaluations } = evaluateRules(opts.rules as ActionRule[], {
         userParams: opts.userParams,
         ...(opts.constants ? { constants: opts.constants } : {}),
@@ -148,9 +165,10 @@ export function createTestVerifier(opts: TestVerifierOptions): {
       if (decision === 'deny') return answer({ decision: 'deny', reason: 'rule_failed', evaluations, enforcement: 'rules' });
       return answer({ decision: 'allow', evaluations, enforcement: 'rules' });
     },
-    reportOutcome: async ({ decisionEventId, outcome, error, pop, ...authority }) => {
-      if (!(await popOk(pop, authority, 'report_outcome', outcomeParams(decisionEventId, outcome, error)))) return { rejected: 'pop_invalid' };
-      outcomes.push({ decisionEventId, outcome, ...(error ? { error } : {}) });
+    reportOutcome: async (input) => {
+      const { decisionEvent, outcome, error, pop, ...authority } = renamed(input);
+      if (!(await popOk(pop, authority, 'report_outcome', outcomeParams(decisionEvent, outcome, error)))) return { rejected: 'pop_invalid' };
+      outcomes.push({ decisionEventId: decisionEvent, outcome, ...(error ? { error } : {}) });
       return { recorded: {} };
     },
   };
@@ -188,7 +206,10 @@ export type { LimitsPolicy, MandateLimits, MandateLimitsRequest, ToolDefinition 
 export interface LimitsTestVerifierOptions {
   /** The organization's policy: limits per tool (v0.4 §15.1). */
   policy: LimitsPolicy;
-  /** Each tool's definition on record, by its key in the policy (`server/name`). */
+  /**
+   * Each tool's definition on record, by its key in the policy (`server/name`). Read at each call, so a test may
+   * replace one to play a tool its server changed.
+   */
   definitions: Record<string, ToolDefinition>;
   /** The agent's key: every call's proof is checked against it. */
   agentKey: Pick<ViaAgentKey, 'publicJwk'>;
@@ -199,12 +220,33 @@ export interface LimitsTestVerifierOptions {
   reviewEnforces?: boolean;
 }
 
+/** One call the v0.4 test verifier decided, in v0.4's names (§15.8). */
+export interface LimitsTestDecision {
+  /** The tool's key, as the call named it. */
+  tool: string;
+  decision: VerifyOutcome['decision'];
+  reason?: string;
+  /** The URN the answer carried as `decisionEvent`. */
+  decisionEvent: string;
+  /** The mandate the decision was taken on, by its URN; none when the policy alone decided it. */
+  mandate?: string;
+  /** The digest of the definition the call named. */
+  toolDigest?: string;
+}
+
+/** One outcome reported to the v0.4 test verifier. */
+export interface LimitsTestOutcome {
+  decisionEvent: string;
+  outcome: 'completed' | 'failed';
+  error?: string;
+}
+
 /** The person a test grants a mandate as, when it names none. */
 export const TEST_GRANTOR = 'did:web:humanos.test:user:grantor';
 
 /**
  * An in-process verifier for an agent under a v0.4 policy: limits per tool (v0.4 §15). Unlike `createTestVerifier` it
- * runs the protocol's own decision (`verifyLimitsCall`): the proof over the tool's key, its inputs and the hash of its
+ * runs the protocol's own decision (`verifyLimitsCall`): the proof over the tool's key, its inputs and the digest of its
  * definition; the policy's rules; a mandate with its own rules, signed and loaded as a platform would; the reviewer.
  * So what an agent is refused here, with which code, is what a conforming platform refuses.
  *
@@ -214,8 +256,8 @@ export const TEST_GRANTOR = 'did:web:humanos.test:user:grantor';
 export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
   verifier: GuardVerifier;
   grant: (limits: MandateLimitsRequest, grantor?: string) => ViaMandateCredential;
-  decisions: TestDecision[];
-  outcomes: TestOutcome[];
+  decisions: LimitsTestDecision[];
+  outcomes: LimitsTestOutcome[];
 } {
   const VERIFIER = 'did:web:verifier.test';
   const stamp = generateEd25519Key();
@@ -226,19 +268,22 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
   const definition = (tool: string) => opts.definitions[tool] ?? (opts.policy.tools[tool]?.nameOnly ? { name: parseToolKey(tool)?.name ?? tool } : null);
   const mandates = new Map<string, ViaMandateCredential>();
   const nonces = new Set<string>();
-  const decisions: TestDecision[] = [];
-  const outcomes: TestOutcome[] = [];
+  const decisions: LimitsTestDecision[] = [];
+  const outcomes: LimitsTestOutcome[] = [];
 
   const verifier: GuardVerifier = {
     challenge: () => {
       const nonce = randomUUID();
       nonces.add(nonce);
-      return { nonce, aud: VERIFIER, ttl: 60, iat: Math.floor(Date.now() / 1000), policy: opts.policy.$id };
+      // §15.11 — the challenge carries its end, `exp`, and no `ttl`.
+      const iat = Math.floor(Date.now() / 1000);
+      return { nonce, aud: VERIFIER, iat, exp: iat + 60, policy: opts.policy.$id };
     },
-    verify: async ({ agentDid, tool, params, pop, toolHash, mandateId, policy }) => {
+    verify: async (input) => {
+      const { agentDid, tool, params, pop, toolDigest, mandate, policy } = renamed(input);
       if (!pop) throw new Error(NO_POP);
       const result = await verifyLimitsCall(
-        { agentDid, pop, tool, params, toolHash: toolHash as string, ...(mandateId ? { mandateId } : { policy }) },
+        { agentDid, pop, tool, params, toolDigest: toolDigest as string, ...(mandate ? { mandate } : { policy }) },
         {
           verifier: { did: VERIFIER },
           // §15.5 — the people a test grants as are members.
@@ -256,28 +301,37 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
           ...(opts.reviewEnforces !== undefined ? { reviewEnforces: opts.reviewEnforces } : {}),
         },
       );
-      const decisionEventId = `urn:uuid:${randomUUID()}`;
-      decisions.push({ tool, decision: result.decision, ...(result.reason ? { reason: result.reason } : {}), eventId: decisionEventId, ...(result.credentialId ? { mandateId: result.credentialId } : {}) });
-      const { decision, reason, evaluations, policyDigest: digest, unset, consent, approvers, input, detail, reviewed, context } = result;
+      const decisionEvent = `urn:via:event:${randomUUID()}`;
+      decisions.push({
+        tool,
+        decision: result.decision,
+        ...(result.reason ? { reason: result.reason } : {}),
+        decisionEvent,
+        ...(result.credentialId ? { mandate: result.credentialId } : {}),
+        ...(toolDigest !== undefined ? { toolDigest } : {}),
+      });
+      const { decision, reason, evaluations, policyDigest: digest, unset, consent, approvers, input: undeclared, detail, review, context, toolUnproven } = result;
       return {
         decision,
         evaluations,
-        decisionEventId,
+        decisionEvent,
         policyDigest: digest,
         ...(reason ? { reason } : {}),
         ...(unset ? { unset } : {}),
         ...(result.tool ? { tool: result.tool } : {}),
         ...(consent ? { consent } : {}),
         ...(approvers !== undefined ? { approvers } : {}),
-        ...(input ? { input } : {}),
+        ...(undeclared ? { input: undeclared } : {}),
         ...(detail ? { detail } : {}),
-        ...(reviewed ? { reviewed } : {}),
+        ...(review ? { review } : {}),
         ...(context ? { context } : {}),
+        ...(toolUnproven ? { toolUnproven } : {}),
       };
     },
-    reportOutcome: async ({ decisionEventId, outcome, error }) => {
-      if (!decisions.some((d) => d.eventId === decisionEventId)) return { rejected: 'decision_not_found' };
-      outcomes.push({ decisionEventId, outcome, ...(error ? { error } : {}) });
+    reportOutcome: async (input) => {
+      const { decisionEvent, outcome, error } = renamed(input);
+      if (!decisions.some((d) => d.decisionEvent === decisionEvent)) return { rejected: 'decision_not_found' };
+      outcomes.push({ decisionEvent, outcome, ...(error ? { error } : {}) });
       return { recorded: {} };
     },
   };
@@ -287,7 +341,7 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
     const limits = limitsFromRequest(request, { definition });
     const mandate = stampMandate(
       buildLimitsMandate(
-        { subjectOrg: VERIFIER, grantor, authorizedDIDs: [VERIFIER], authorizedAgents: [bound], limits, reviewed: 'unavailable', validFrom: new Date(Date.now() - 1000).toISOString() },
+        { subjectOrg: VERIFIER, grantor, authorizedDIDs: [VERIFIER], authorizedAgents: [bound], limits, review: { verdict: 'unavailable' }, validFrom: new Date(Date.now() - 1000).toISOString() },
         { definition },
       ),
       signer,

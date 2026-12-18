@@ -206,7 +206,8 @@ export class MiniPlatformClient {
       reportOutcome: (input) =>
         this.post<{ recorded: ViaEvent } | { rejected: string }>('/api/outcome', {
           mandateId,
-          decisionEventId: input.decisionEventId,
+          // The mini-platform is a v0.3 verifier: its wire keeps v0.3's names.
+          decisionEventId: input.decisionEvent,
           outcome: input.outcome,
           error: input.error,
           pop: input.pop,

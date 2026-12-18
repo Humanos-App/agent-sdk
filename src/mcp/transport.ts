@@ -102,9 +102,51 @@ function governTransport<T extends McpTransportLike>(deps: ViaMcpDeps, service: 
   const warn = deps.onWarning ?? ((m: string) => void process.stderr.write(`via: ${m}\n`));
   const listing = new Set<Id>();
   const calls = new Map<Id, GuardCheck>();
-  /** Each tool as the server last listed it: what a call's hash is over under a v0.4 policy (§15.3). */
+  /** Each tool as the server last listed it: what a call's digest is over under a v0.4 policy (§15.3). */
   const listedAs = new Map<string, DeclaredTool>();
   let handler: McpTransportLike['onmessage'];
+  /** The wrapper's own `tools/list` requests, by id: their answers are read here and never reach the framework. */
+  const refetching = new Map<Id, (message: JsonRpcMessage) => void>();
+  let refetches = 0;
+
+  /**
+   * v0.4 §15.7.2 — the server's tools, listed again on the framework's own connection, every page. Asked when the
+   * verifier refuses a call `tool_changed`: the new list replaces the last and is declared, and the call is then
+   * checked once more from the tool's definition as the server gives it now. Nothing when the server does not
+   * answer in time or answers with an error: the refusal stands.
+   */
+  const listAgain = async (): Promise<boolean> => {
+    const tools: UpstreamTool[] = [];
+    let cursor: string | undefined;
+    // Paginated per MCP; bounded so a server that always returns a cursor cannot spin the call.
+    for (let page = 0; page < 50; page++) {
+      const id = `via-refetch-${++refetches}`;
+      const answered = new Promise<JsonRpcMessage | undefined>((resolve) => {
+        const timer = setTimeout(() => {
+          refetching.delete(id);
+          resolve(undefined);
+        }, REFETCH_TIMEOUT_MS);
+        refetching.set(id, (message) => {
+          clearTimeout(timer);
+          resolve(message);
+        });
+      });
+      try {
+        await inner.send({ jsonrpc: '2.0', id, method: 'tools/list', ...(cursor ? { params: { cursor } } : {}) });
+      } catch {
+        refetching.delete(id);
+        return false;
+      }
+      const message = await answered;
+      if (!message || message.error) return false;
+      const result = (message.result ?? {}) as { tools?: UpstreamTool[]; nextCursor?: string };
+      tools.push(...(result.tools ?? []));
+      if (!result.nextCursor) break;
+      cursor = result.nextCursor;
+    }
+    declare({ result: { tools } });
+    return true;
+  };
 
   const deliver = (message: unknown, extra?: unknown): void => handler?.call(inner, message, extra);
 
@@ -115,7 +157,9 @@ function governTransport<T extends McpTransportLike>(deps: ViaMcpDeps, service: 
     const name = String(message.params?.name ?? '');
     const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
     const named = guardTool(service, name, listedAs.get(name));
-    const checked = await deps.guard.check(name, args, { ...audienceOf(options.origin), ...(named ? { named } : {}) });
+    // `tool_changed`: the server is asked for its tools again, and the call is checked once more from the new list.
+    const refetch = async () => ((await listAgain()) ? guardTool(service, name, listedAs.get(name)) : undefined);
+    const checked = await deps.guard.check(name, args, { ...audienceOf(options.origin), ...(named ? { named } : {}), refetch });
     if (!checked.proceed) {
       // Answered here, after `send` returns, as the server would have: the framework reads it as the tool's result.
       const result = { content: [{ type: 'text', text: refusalText({ name, service }, checked, plainReason) }], isError: true };
@@ -136,6 +180,11 @@ function governTransport<T extends McpTransportLike>(deps: ViaMcpDeps, service: 
 
   const receive = (message: unknown, extra?: unknown): void => {
     if (!isResponse(message)) return deliver(message, extra);
+    const refetched = refetching.get(message.id);
+    if (refetched) {
+      refetching.delete(message.id);
+      return refetched(message); // the wrapper's own request: the framework never asked for it
+    }
     if (listing.delete(message.id)) declare(message);
     const checked = calls.get(message.id);
     if (!checked) return deliver(message, extra);
@@ -184,6 +233,9 @@ function governTransport<T extends McpTransportLike>(deps: ViaMcpDeps, service: 
     },
   });
 }
+
+/** How long the wrapper waits for a server to list its tools again before the refusal stands. */
+const REFETCH_TIMEOUT_MS = 10_000;
 
 /** What became of a call, from the server's answer: an error response or an `isError` result is a failure. */
 function failureOf(message: JsonRpcMessage): { error?: string } {
