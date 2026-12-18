@@ -1,16 +1,13 @@
 /**
  * The agent-side platform client — `@humanos-ai/agent-sdk`'s HTTP transport: join
- * (actor genesis), guardrail extraction, mandate issuance, the `GuardVerifier`
- * transport (so the UNCHANGED `ViaGuard` runs over HTTP), actor lifecycle ops
- * (rotate/renew — v0.3), and sub-agent delegation.
+ * (actor genesis), revocation, actor lifecycle ops (rotate/renew), and chain reads.
  *
  * The agent's private key lives in its KEY PROVIDER and never crosses the wire —
  * the platform sees public JWKs, signed evidence, and per-call PoPs only (§16.6).
  * The HTTP surface here is the mini-platform's today; the real Humanos endpoints
  * (P-A…P-E) drop in behind the same methods.
  */
-import { actionHash, cleanPublicJwk, jwkThumbprint } from './sdk.js';
-import type { BoundKey, ChainAudit, ViaActorSubject, ViaEvent, ViaMandateCredential } from './sdk.js';
+import type { BoundKey, ChainAudit, ViaActorSubject, ViaEvent } from './sdk.js';
 
 /**
  * The mini-platform's (agent2) stored copy of an actor. agent2 prototypes the SIGNED-COPY design,
@@ -23,26 +20,7 @@ export interface MockActorCopy {
   validFrom: string;
   validUntil?: string;
 }
-import { buildDelegatedPoP, type ViaAgentKey } from './key-provider.js';
-import type { ChallengeGrant, CompiledLike, ExposurePolicy, ExtractedDraft, GuardVerifier, McpToolsList, VerifyOutcome } from './types.js';
-
-/**
- * The EXACT params object both sides hash for the delegation PoP (A6 binding):
- * the parent signs `action: "delegate"` over these; the platform rebuilds them
- * byte-identically. Part of the wire contract — any divergence is an
- * `action_hash_mismatch` refusal.
- */
-export function delegationParams(
-  child: { tools: string[]; userParamValues: Record<string, unknown>; validUntil?: string },
-  childKeyThumbprint: string,
-): Record<string, unknown> {
-  return {
-    tools: child.tools,
-    userParamValues: child.userParamValues,
-    childKeyThumbprint,
-    ...(child.validUntil ? { validUntil: child.validUntil } : {}),
-  };
-}
+import type { ViaAgentKey } from './key-provider.js';
 
 export interface JoinResult {
   bound: BoundKey;
@@ -87,26 +65,6 @@ export class MiniPlatformClient {
     return this.post('/api/join', { name, cnf: { jwk: key.publicJwk }, evidence, regNonce });
   }
 
-  /** The platform extracts the guardrail DRAFT from the agent's tool surface. */
-  extract(toolsList: McpToolsList, source: 'mcp' | 'langchain' | 'typebox' | 'hermes' = 'mcp'): Promise<ExtractedDraft> {
-    return this.post('/api/extract', { toolsList, source });
-  }
-
-  /** The developer-completed manifest is compiled, pinned, and published. */
-  publishAction(manifestYaml: string, exposure?: ExposurePolicy): Promise<{ actionId: string; digestSRI: string; compiled: CompiledLike }> {
-    return this.post('/api/actions', { manifestYaml, exposure });
-  }
-
-  /** v0.2-new §9 — the ceremony runs platform-side; the agent receives its STAMPed mandate + pinned action. */
-  requestMandate(input: {
-    actionId: string;
-    agentName: string;
-    userParamValues: Record<string, unknown>;
-    validUntil?: string;
-  }): Promise<{ mandate: ViaMandateCredential; compiled: CompiledLike }> {
-    return this.post('/api/mandates', input);
-  }
-
   revoke(mandateId: string, reason: string): Promise<{ revoked: string }> {
     return this.post('/api/revoke', { mandateId, reason });
   }
@@ -139,47 +97,7 @@ export class MiniPlatformClient {
     return this.post('/api/actor/attest-renew', { did, keyId });
   }
 
-  // ── v0.3 delegation (the full ceremony, parent-side) ───────────────────────
-
-  /**
-   * Spawn a sub-agent: the PARENT authorizes with a PoP over the exact
-   * delegation terms (its key never leaves its provider); the CHILD proves its
-   * own fresh key; the platform refuses anything that is not a strict narrowing.
-   */
-  async delegate(input: {
-    parentMandateId: string;
-    parentKey: ViaAgentKey;
-    childKey: ViaAgentKey;
-    tools: string[];
-    userParamValues: Record<string, unknown>;
-    validUntil?: string;
-  }): Promise<{ mandate: ViaMandateCredential; childDid: string; childKeyId: string }> {
-    const { nonce, aud } = await this.post<{ nonce: string; aud: string }>('/api/delegate-challenge', {});
-    const reg = await this.post<{ regNonce: string; aud?: string }>('/api/register-challenge', {});
-    const regNonce = reg.regNonce;
-    const evidence = await input.childKey.evidence(regNonce, reg.aud ?? '');
-    const spec = { tools: input.tools, userParamValues: input.userParamValues, ...(input.validUntil ? { validUntil: input.validUntil } : {}) };
-    // The thumbprint comes from the KEY, not the evidence: `ConfinementEvidence` carries only what
-    // proves confinement, never the key itself (an attestation's key is derived from the document).
-    const params = delegationParams(spec, jwkThumbprint(cleanPublicJwk(input.childKey.publicJwk)));
-    const pop = await buildDelegatedPoP(
-      {
-        cnf: { jkt: jwkThumbprint(input.parentKey.publicJwk) },
-        aud,
-        nonce,
-        iat: Math.floor(Date.now() / 1000),
-        action_hash: actionHash(input.parentMandateId, 'delegate', params),
-      },
-      input.parentKey.sign,
-    );
-    return this.post('/api/delegate', {
-      parentMandateId: input.parentMandateId,
-      pop,
-      child: { cnf: { jwk: input.childKey.publicJwk }, evidence, regNonce, ...spec },
-    });
-  }
-
-  // ── chain reads + the guard transport ──────────────────────────────────────
+  // ── chain reads ────────────────────────────────────────────────────────────
 
   chain(mandateId: string): Promise<{ chain: ViaEvent[] }> {
     return this.get(`/api/chain/${encodeURIComponent(mandateId)}`);
@@ -187,31 +105,5 @@ export class MiniPlatformClient {
 
   audit(mandateId: string): Promise<ChainAudit> {
     return this.get(`/api/audit/${encodeURIComponent(mandateId)}`);
-  }
-
-  /**
-   * The HTTP `GuardVerifier` — plug into `ViaGuard` with the same `mandate`; only PoPs travel. The mini-platform has
-   * no policy: its challenge names none, so every call presents the mandate.
-   */
-  verifierFor(mandateId: string): GuardVerifier {
-    return {
-      challenge: () => this.post<ChallengeGrant>('/api/challenge', { mandateId }),
-      verify: (input) =>
-        this.post<VerifyOutcome>('/api/verify', {
-          mandateId,
-          tool: input.tool,
-          params: input.params,
-          pop: input.pop,
-        }),
-      reportOutcome: (input) =>
-        this.post<{ recorded: ViaEvent } | { rejected: string }>('/api/outcome', {
-          mandateId,
-          // The mini-platform is a v0.3 verifier: its wire keeps v0.3's names.
-          decisionEventId: input.decisionEvent,
-          outcome: input.outcome,
-          error: input.error,
-          pop: input.pop,
-        }),
-    };
   }
 }

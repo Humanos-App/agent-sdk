@@ -99,28 +99,18 @@ export const LIMITS_REFUSALS: Record<string, { why: string; next: string }> = {
 /** Plain-language "why blocked" for the model to relay to the user. */
 export function defaultPlainReason(r?: string): string {
   if (!r) return 'blocked by policy';
-  if (r.startsWith('execution_params_invalid:unmanifested_tool')) return 'this action is not one the connector is allowed to take';
-  if (r.startsWith('execution_params_invalid')) return 'the request was not valid';
   return (
     LIMITS_REFUSALS[r]?.why ??
     ({
-      exposure_cap_exceeded: 'it would exceed the daily budget',
       credential_revoked: 'the connector’s permission has been switched off',
-      // v0.3 actor gates
+      // The actor gates.
       actor_suspended: 'the connector is SUSPENDED — ask the operator to resume it on the dashboard',
       actor_retired: 'the connector has been retired',
       agent_key_revoked: 'the connector’s key has been revoked',
       actor_snapshot_stale: 'the connector’s identity record is stale and was refused',
-      required_param_missing: 'a value a rule needs to check was left out',
-      // v0.3 §21 — the organization's policy. A v0.4 policy never answers `policy_denied` (§15.8); a v0.3 answer is
-      // still read.
+      // A call is never answered `policy_denied` (v0.4 §15.8); the connector's `get_policy` may still name it as the
+      // agent's standing.
       policy_denied: 'the organization’s policy does not allow it',
-      stepup_required: 'it needs an approval nobody is named to give',
-      // v0.3 §20 — the reviewer sent the call back to the person. v0.4 answers `semantic_denied` and asks nobody again.
-      semantic_review: 'it is outside what the person approved in words, and the person is being asked again',
-      // v0.3 delegation
-      tool_not_delegated: 'this action was not delegated to this sub-agent',
-      parent_not_active: 'the delegating parent’s permission is no longer active',
       // The guard's own: every challenge had ended before a proof could be sent (v0.4 §15.11).
       nonce_expired: 'the verifier’s challenge had already ended when it arrived, so nothing was sent',
     })[r] ??
@@ -128,13 +118,11 @@ export function defaultPlainReason(r?: string): string {
   );
 }
 
-/** The rules that did not pass, as the answer carries them: a v0.4 rule by its expression, a v0.3 one by its name. */
+/** The rules that did not pass, as the answer carries them: each by its expression. */
 function failedRules(evaluations: Evaluation[] | undefined): string[] {
   const out: string[] = [];
   for (const e of evaluations ?? []) {
-    if ('expression' in e) {
-      if (e.passed === false) out.push(`${e.expression} (in the ${e.in === 'app' ? 'app’s rules' : e.in})`);
-    } else if (e.result === 'fail' || e.result === 'error') out.push(e.rule);
+    if (e.passed === false) out.push(`${e.expression} (in the ${e.in === 'app' ? 'app’s rules' : e.in})`);
   }
   return out;
 }
@@ -149,7 +137,7 @@ function whoMayApprove(from: { consent?: 'session' | 'person'; approvers?: strin
 
 /**
  * What the agent does next, for the code the verifier answered (v0.4 §15.8) and what the answer names beside it.
- * Any other code, v0.3's among them, is not retried.
+ * Any other code is not retried.
  */
 export function nextStep(refused: Refused): string {
   const { reason, outcome } = refused;
@@ -186,14 +174,7 @@ export function refusalText(tool: { name: string; service: string }, refused: Re
       `Ask for a mandate that lists ${request.tool} (requestMandate), then call again.`
     );
   }
-  return (
-    head +
-    (request?.kind === 'guardrail'
-      ? `The organization's policy needs a person's mandate under ${request.actionIds.join(' or ')} for it: ask the person for one (its limits: get_action).`
-      : request?.kind === 'authorization'
-        ? `The organization's policy needs a person's authorization for it, and names no control: ask the person to authorize this one call.`
-        : `The organization's policy leaves it to a person's mandate: the person accepts one on a control made for ${tool.service}.`)
-  );
+  return head + `The organization's policy leaves it to a person's mandate: the person accepts one on a control made for ${tool.service}.`;
 }
 
 /** The party a call goes to (v0.3 §16.16): a remote server's `https` origin; none for a local one, so no call proof. */

@@ -16,7 +16,7 @@ describe('claudeHooks — how a Claude call is named, checked and settled', () =
     expect(await hooks.preToolUse(pre('mcp__support__lookup_order', { mcp_server: { name: 'support' } }))).toEqual({});
     const out = await hooks.preToolUse(pre('Bash'));
     expect(out.hookSpecificOutput).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('policy_denied') });
-    expect(scene.decisions.map((d) => d.tool)).toEqual(['lookup_order', 'Bash']);
+    expect(scene.decisions.map((d) => d.tool)).toEqual(['support-desk/lookup_order', 'claude-agent-sdk/Bash']);
     expect(BUILT_IN_SERVICE).toBe('Claude Agent SDK');
     await scene.close();
   });

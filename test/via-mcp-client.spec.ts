@@ -151,6 +151,6 @@ describe('the VIA MCP client — identifies itself', () => {
 
     await client.initialize();
 
-    expect(JSON.parse(seen[0]!.body).params.capabilities).toEqual({ experimental: { via: { specVersions: ['0.3', '0.4'] } } });
+    expect(JSON.parse(seen[0]!.body).params.capabilities).toEqual({ experimental: { via: { specVersions: ['0.4'] } } });
   });
 });

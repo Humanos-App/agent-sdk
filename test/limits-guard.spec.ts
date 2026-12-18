@@ -3,10 +3,11 @@
  * and the hash of its definition under its proof, and is decided by the protocol's own rules.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { buildLimitsMandate, generateEd25519Key, limitsFromRequest, policyDigest, stampMandate, verifyLimitsCall, type BoundKey } from '@humanos-ai/via-sdk';
 import { ViaDeniedError, ViaGuard, softwareKey } from '../src/index.js';
-import { buildRule, nameOnlyDigest, toolDefinitionDigest, type ViaMandateCredential } from '../src/sdk.js';
+import { buildRule, decodePoP, limitsActionHash, nameOnlyDigest, toolDefinitionDigest, type ViaMandateCredential } from '../src/sdk.js';
 import { TEST_GRANTOR, createLimitsTestVerifier, type LimitsPolicy, type ToolDefinition } from '../src/testing.js';
-import type { GuardTool, GuardVerifier } from '../src/types.js';
+import type { ChallengeGrant, GuardTool, GuardVerifier, VerifyInput } from '../src/types.js';
 
 const AGENT = 'did:web:humanos.tech:agent:support';
 const REFUND: ToolDefinition = {
@@ -195,7 +196,7 @@ describe('ViaGuard writes a call one way, whatever version a verifier names', ()
     const sent: { tool: string; params: unknown; toolDigest?: string }[] = [];
     const verifier: GuardVerifier = {
       challenge: () => ({ refused: 'unused' }),
-      verify: async (input) => (sent.push({ tool: input.tool, params: input.params, toolDigest: input.toolDigest }), { decision: 'allow', evaluations: [], decisionEventId: 'urn:via:event:1' }),
+      verify: async (input) => (sent.push({ tool: input.tool, params: input.params, toolDigest: input.toolDigest }), { decision: 'allow', evaluations: [], decisionEvent: 'urn:via:event:1' }),
       reportOutcome: async () => ({ recorded: true }),
       ...over,
     };
@@ -224,9 +225,73 @@ describe('ViaGuard writes a call one way, whatever version a verifier names', ()
     expect(verify).toHaveBeenCalledTimes(1);
   });
 
-  it("writes the old way only for a verifier that says it decides that way: this SDK's v0.3 test double", async () => {
-    const { guard, sent } = recording({ policyVersion: () => '0.3' });
+  // v0.4 is the protocol's first version: no other way of writing a call is left.
+  it('writes the call the v0.4 way even from a challenge that states "0.3"', async () => {
+    const key = await softwareKey();
+    const sent: VerifyInput[] = [];
+    const verifier: GuardVerifier = {
+      challenge: () => ({ nonce: 'n-1', aud: 'did:web:verifier.test', iat: 0, policy: 'urn:via:policy:acme', specVersion: '0.3' }) as ChallengeGrant,
+      verify: async (input) => (sent.push(input), { decision: 'allow', evaluations: [], decisionEvent: 'urn:via:event:1' }),
+      reportOutcome: async () => ({ recorded: true }),
+    };
+    const guard = new ViaGuard({ agentKey: key, agentDid: AGENT, verifier, tools: (tool) => TOOLS[tool] });
     await guard.call('list_refunds', { limit: 5 }, () => 'ok');
-    expect(sent).toEqual([{ tool: 'list_refunds', params: { limit: 5, tool: 'list_refunds' }, toolDigest: undefined }]);
+    expect(sent[0]).toMatchObject({ tool: 'stripe/list_refunds', params: { limit: 5 }, toolDigest: toolDefinitionDigest(LIST) });
+    const pop = decodePoP(sent[0]!.pop!);
+    expect(pop.ok && pop.payload?.action_hash).toBe(limitsActionHash({ policy: 'urn:via:policy:acme' }, 'stripe/list_refunds', { limit: 5 }, toolDefinitionDigest(LIST)));
+  });
+});
+
+// v0.4 §11 — v0.4 is the only version: what the test verifier builds says "0.4", and a mandate of another version is refused.
+describe('one version: 0.4', () => {
+  const REFUND_LIMITS = () => limits({ 'stripe/create_refund': { digest: toolDefinitionDigest(REFUND), rules: [] } });
+
+  it('the test verifier grants a mandate marked "0.4"', async () => {
+    const { t } = await setup();
+    expect(t.grant(REFUND_LIMITS()).specVersion).toBe('0.4');
+  });
+
+  // The protocol's own decision behind the guard, with a stamp this test holds: so it can sign a mandate marked "0.3".
+  it('a mandate marked "0.3" is refused `unsupported_spec_version`, and nothing runs', async () => {
+    const key = await softwareKey();
+    const VERIFIER = 'did:web:verifier.test';
+    const stamp = generateEd25519Key();
+    const signer = { privateKey: stamp.privateKey, verificationMethod: 'did:web:humanos.test#key-1' };
+    const bound: BoundKey = { did: AGENT, cnf: { jwk: key.publicJwk }, assurance: 'device', binding: 'self', verifiedAt: Date.now() };
+    const definition = (tool: string) => DEFS[tool] ?? null;
+    const built = buildLimitsMandate(
+      { subjectOrg: VERIFIER, grantor: TEST_GRANTOR, authorizedDIDs: [VERIFIER], authorizedAgents: [bound], limits: limitsFromRequest(REFUND_LIMITS(), { definition }), review: { verdict: 'unavailable' }, validFrom: new Date(Date.now() - 1000).toISOString() },
+      { definition },
+    );
+    const old = stampMandate({ ...built, specVersion: '0.3' } as unknown as ViaMandateCredential, signer);
+    const nonces = new Set<string>();
+    const verifier: GuardVerifier = {
+      challenge: () => {
+        const nonce = `n-${nonces.size + 1}`;
+        nonces.add(nonce);
+        return { nonce, aud: VERIFIER, iat: Math.floor(Date.now() / 1000), policy: policy().$id };
+      },
+      verify: async ({ agentDid, tool, params, pop, toolDigest, mandate }) => {
+        const result = await verifyLimitsCall(
+          { agentDid, pop: pop!, tool, params, toolDigest: toolDigest!, mandate: mandate! },
+          {
+            verifier: { did: VERIFIER },
+            isMember: () => true,
+            resolvePublicKey: () => stamp.publicKey,
+            candidates: [bound],
+            policy: { content: policy(), policyDigest: policyDigest(policy() as never) },
+            validateNonce: (nonce) => (nonces.delete(nonce) ? 'ok' : 'nonce_invalid'),
+            toolDefinition: definition,
+            loadMandate: (id) => (id === old.id ? { mandate: old, record: { status: 'ACTIVE' }, candidates: [bound] } : null),
+          },
+        );
+        return { decision: result.decision, evaluations: result.evaluations, ...(result.reason ? { reason: result.reason } : {}) };
+      },
+      reportOutcome: async () => ({ recorded: true }),
+    };
+    const guard = new ViaGuard({ agentKey: key, agentDid: AGENT, verifier, tools: (tool) => TOOLS[tool], mandate: old });
+    let ran = 0;
+    await expect(guard.call('create_refund', { amount: 100 }, () => ran++)).rejects.toMatchObject({ reason: 'unsupported_spec_version' });
+    expect(ran).toBe(0);
   });
 });

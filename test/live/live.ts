@@ -154,13 +154,7 @@ export async function preflight(agent: LiveAgent): Promise<void> {
   await agent.via.tools.add(liveTools().tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, service: LIVE_SERVICE })));
   const policy = await getPolicy(agent.via.client, agent.via.did);
   const wrong = Object.entries(LIVE_POLICY).filter(([tool, access]) => policy.tools.find((t) => t.tool === tool)?.access !== access);
-  if (!wrong.length) {
-    // What the Restrict control holds, as the platform says it: the run's output shows the rule the tests meet.
-    for (const c of policy.tools.find((t) => t.tool === 'approve_discount')?.controls ?? []) {
-      process.stderr.write(`live: approve_discount control "${c.name}": ${c.rules.join('; ')}${c.limits.length ? ` (${c.limits.map((l) => `${l.name} = ${JSON.stringify(l.value)}`).join(', ')})` : ''}\n`);
-    }
-    return;
-  }
+  if (!wrong.length) return;
   const now = (tool: string) => policy.tools.find((t) => t.tool === tool)?.access ?? 'not declared';
   throw new Error(
     [

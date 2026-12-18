@@ -1,10 +1,9 @@
 /**
- * Asking a person for a mandate, over the Humanos connector: what a Delegate tool needs (`get_policy`'s `request`), a
- * control's limits (`get_action`), the request itself (`request_mandate`), and its answer (`mandate_status`, waited for).
+ * Asking a person for a mandate, over the Humanos connector: what a Delegate tool needs (`get_policy`'s `request`), the
+ * request itself (`request_mandate`), and its answer (`mandate_status`, waited for).
  *
  * Whom to ask and the values of the limits are the builder's, from the agent's own context: these calls carry them, they
- * do not choose them. An authorization asks for one call by default: with no rules, it would open every tool the policy
- * leaves to a mandate without naming a control, for as long as it lasts.
+ * do not choose them.
  */
 import type { ViaMcpClient } from './client.js';
 import { McpVerifierError } from './guard-verifier.js';
@@ -19,67 +18,25 @@ export interface RequestedTool {
 }
 import type { GuardTool } from '../types.js';
 
-/** A limit a person sets on a mandate under a control, as `get_action` describes it. */
-export interface ActionParam {
-  type: string;
-  required?: boolean;
-  description?: string;
-  /** `array` only: the element type. */
-  items?: string;
-  /** `map` only: the value type. */
-  values?: string;
-}
-
-/** A control as `get_action` returns it: what a person grants under it, what it fixes, its rules in words. */
-export interface ActionView {
-  /** The version's URN: what `requestMandate` takes as `actionId`. */
-  id: string;
-  name: string;
-  description?: string;
-  version: number;
-  tools: string[];
-  /** The limits the person sets, by name: `requestMandate`'s `userParams`, each `required` one filled in. */
-  userParams: Record<string, ActionParam>;
-  constants: { name: string; value: unknown; description?: string }[];
-  rules: string[];
-}
-
 /** The bounds any mandate request may set. */
 interface RequestBounds {
   /** The email or phone of the person who grants it. */
   contact: string;
-  /** When it ends. An authorization defaults to an hour from now. */
+  /** When it ends. */
   validUntil?: Date | string;
-  /** How many calls it allows. An authorization defaults to 1. */
+  /** How many calls it allows. */
   maxExecutions?: number;
-  /** v0.3 only: the re-attest window, in seconds. A v0.4 mandate carries none (§15.11): the issuer publishes one window. */
-  maxAttestationStaleness?: number;
   /** Context the person sees under the name. */
   description?: string;
 }
 
 export type MandateRequestInput =
-  | (RequestBounds & {
-      kind: 'guardrail';
-      /** The control's id: one of the hint's `actionIds`. */
-      actionId: string;
-      /** The limits' values, as `getAction` describes them. */
-      userParams: Record<string, unknown>;
-      name?: string;
-    })
-  | (RequestBounds & {
-      kind: 'authorization';
-      /** The label the person sees. */
-      name: string;
-      /** In plain words, what the call will do: the whole grant. */
-      terms: string;
-    })
   /**
    * v0.4 §15.2 — under a policy of limits per tool: the tools the mandate covers, each with the limits asked for
    * (`toolLimits`), the words the person reads, and how many calls it is good for. `contact` is used only where no
    * person is signed in with the agent: Humanos sends the request to that person, whoever the agent names (§15.5).
    */
-  | (Omit<RequestBounds, 'contact' | 'maxExecutions' | 'description' | 'maxAttestationStaleness'> & {
+  | (Omit<RequestBounds, 'contact' | 'maxExecutions' | 'description'> & {
       kind: 'limits';
       contact?: string;
       /** What the person is asked to allow, in plain words. Required: the limits are read against it. */
@@ -98,7 +55,7 @@ export type MandateRequestInput =
    * key and the inputs it would be called with. Humanos pins every input and makes it good for one call. Where a
    * limit sent the call to a person, this is the only request that lifts it (`exact_call_required` otherwise).
    */
-  | (Omit<RequestBounds, 'contact' | 'maxExecutions' | 'description' | 'maxAttestationStaleness'> & {
+  | (Omit<RequestBounds, 'contact' | 'maxExecutions' | 'description'> & {
       kind: 'limits';
       contact?: string;
       /** What the person is asked to allow, in plain words. */
@@ -172,7 +129,7 @@ export interface MandateRequested {
     title: string;
     terms: string;
     termsAuthor: 'issuer' | 'agent';
-    kind: 'guardrail' | 'authorization' | 'limits';
+    kind: 'limits';
     link?: string;
     grantor: string;
     /** When the consent link stops working. */
@@ -185,7 +142,7 @@ export interface MandateRequested {
 /** Where a requested mandate stands. */
 export interface MandateStatus {
   mandateId: string;
-  kind: 'guardrail' | 'authorization' | 'limits';
+  kind: 'limits';
   /** The spec's status (v0.3 §0.10.1). */
   status: string;
   /** `PENDING` until the person decides; then `ACTIVE`, `REJECTED`, or `INACTIVE` for any other ending. */
@@ -193,8 +150,6 @@ export interface MandateStatus {
   boundAgentDids: string[];
 }
 
-/** An authorization's life when the request names none. */
-export const AUTHORIZATION_DEFAULT_MS = 60 * 60 * 1000;
 /** How long `waitForMandate` waits by default, unless the consent link expires first. */
 export const WAIT_DEFAULT_MS = 10 * 60 * 1000;
 
@@ -210,23 +165,12 @@ async function call<T>(client: ViaMcpClient, tool: string, args: Record<string, 
 
 const iso = (d: Date | string): string => (typeof d === 'string' ? d : d.toISOString());
 
-/** A control the organization published, by its id: the limits to fill in a request under it (the connector's `get_action`). */
-export function getAction(client: ViaMcpClient, actionId: string): Promise<ActionView> {
-  return call<ActionView>(client, 'get_action', { actionId });
-}
-
 /**
- * Ask a person for a mandate for the agent (`did`): a guardrail under a control, its limits filled in, or an
- * authorization in plain words, for one call unless `maxExecutions` says otherwise. It answers at once, still pending;
- * show the person `consentCard.link` and wait for their answer (`waitForMandate`).
+ * Ask a person for a mandate for the agent (`did`): the tools it covers with their limits, or one exact call. It
+ * answers at once, still pending; show the person `consentCard.link` and wait for their answer (`waitForMandate`).
  */
-export function requestMandate(
-  client: ViaMcpClient,
-  did: string,
-  input: MandateRequestInput,
-  now: () => Date = () => new Date(),
-): Promise<MandateRequested> {
-  if (input.kind === 'limits' && 'call' in input) {
+export function requestMandate(client: ViaMcpClient, did: string, input: MandateRequestInput): Promise<MandateRequested> {
+  if ('call' in input) {
     const { contact, validUntil, description, name } = input;
     return call<MandateRequested>(client, 'request_mandate', {
       kind: 'limits',
@@ -239,39 +183,21 @@ export function requestMandate(
       ...(validUntil ? { validUntil: iso(validUntil) } : {}),
     });
   }
-  if (input.kind === 'limits') {
-    const { contact, validUntil, description, maxExecutions, tools, rules, name } = input;
-    return call<MandateRequested>(client, 'request_mandate', {
-      kind: 'limits',
-      did,
-      ...(contact ? { grantor: { contact } } : {}),
-      description,
-      maxExecutions,
-      // §15.4 — a request carries each rule's conditions and nothing else: Humanos generates what runs from them.
-      // §15.2 — per tool the `digest` of its definition (and a capability's `version`), and nothing more.
-      tools: Object.fromEntries(
-        Object.entries(tools).map(([key, t]) => [key, { digest: t.digest, ...(t.version !== undefined ? { version: t.version } : {}), rules: (t.rules ?? []).map(conditionsOnly) }]),
-      ),
-      ...(rules?.length ? { rules: rules.map(conditionsOnly) } : {}),
-      ...(name ? { name } : {}),
-      ...(validUntil ? { validUntil: iso(validUntil) } : {}),
-    });
-  }
-  const { contact, validUntil, maxExecutions, maxAttestationStaleness, description } = input;
-  const authorization = input.kind === 'authorization';
-  const until = validUntil ?? (authorization ? new Date(now().getTime() + AUTHORIZATION_DEFAULT_MS) : undefined);
-  const uses = maxExecutions ?? (authorization ? 1 : undefined);
+  const { contact, validUntil, description, maxExecutions, tools, rules, name } = input;
   return call<MandateRequested>(client, 'request_mandate', {
-    kind: input.kind,
+    kind: 'limits',
     did,
-    grantor: { contact },
-    ...(input.kind === 'guardrail'
-      ? { actionId: input.actionId, userParams: input.userParams, ...(input.name ? { name: input.name } : {}) }
-      : { name: input.name, terms: input.terms }),
-    ...(description ? { description } : {}),
-    ...(until ? { validUntil: iso(until) } : {}),
-    ...(uses !== undefined ? { maxExecutions: uses } : {}),
-    ...(maxAttestationStaleness !== undefined ? { maxAttestationStaleness } : {}),
+    ...(contact ? { grantor: { contact } } : {}),
+    description,
+    maxExecutions,
+    // §15.4 — a request carries each rule's conditions and nothing else: Humanos generates what runs from them.
+    // §15.2 — per tool the `digest` of its definition (and a capability's `version`), and nothing more.
+    tools: Object.fromEntries(
+      Object.entries(tools).map(([key, t]) => [key, { digest: t.digest, ...(t.version !== undefined ? { version: t.version } : {}), rules: (t.rules ?? []).map(conditionsOnly) }]),
+    ),
+    ...(rules?.length ? { rules: rules.map(conditionsOnly) } : {}),
+    ...(name ? { name } : {}),
+    ...(validUntil ? { validUntil: iso(validUntil) } : {}),
   });
 }
 

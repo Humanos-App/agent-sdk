@@ -32,20 +32,20 @@ export type { ViaAgentKey, StoredKey, ConfinementEvidence, Assurance, Binding } 
 export { ViaGuard, ViaDeniedError, challengeEnd } from './guard.js';
 export type { GuardOptions, GuardCallOptions, GuardCallOutcome, GuardCallContext, GuardCheck, CallMandate, MandateSource, RefetchTool } from './guard.js';
 
-// The platform transport + the delegation ceremony.
-export { MiniPlatformClient, delegationParams } from './client.js';
+// The platform transport.
+export { MiniPlatformClient } from './client.js';
 export type { JoinResult } from './client.js';
 
 // Two-phase outcome kinds (ACTION_COMPLETED / ACTION_FAILED).
-export { AGENT_OUTCOME_EVENTS, asEventType, outcomeParams } from './events.js';
+export { AGENT_OUTCOME_EVENTS, asEventType } from './events.js';
 export type { AgentOutcomeKind } from './events.js';
 
-// The MCP connector — govern any MCP-speaking app without changing it.
-export { startViaMcpServer, defaultPlainReason } from './mcp/server.js';
+// The plain-language reasons a refusal is given in, and the JSON-RPC message the MCP pieces exchange.
+export { defaultPlainReason } from './mcp/server.js';
 // A refusal's code (v0.4 §15.8), why in plain words, and the agent's next step.
 export { LIMITS_REFUSALS, nextStep } from './mcp/refusal.js';
 export type { Refused } from './mcp/refusal.js';
-export type { ViaMcpConfig, ViaMcpServer, JsonRpcMessage } from './mcp/server.js';
+export type { JsonRpcMessage } from './mcp/server.js';
 export { createStdioTransport } from './mcp/stdio.js';
 
 // The governing proxy — ViaGuard in front of MCP servers you did not write (Slack's, Gmail's, …):
@@ -73,30 +73,6 @@ export type { RegisteredAgent, RegisterAgentOptions, HumanosHeldKey } from './mc
 export { via, HUMANOS_MCP_URL } from './via.js';
 export type { Via, ViaOptions } from './via.js';
 
-// EXTRACTION — parse an already-built agent's tool surface into a VIAAction draft. Params and
-// descriptions are derived; `rules`/`userParams` are ALWAYS empty (R8), because constraints are
-// policy and are never guessed.
-//
-// Its input/output types are ALIASED here because `types.ts` already owns `McpTool`,
-// `McpToolsList` and `ExtractedDraft` for the connector's WIRE contract, and these are different
-// things that happen to share names: the wire `McpTool.inputSchema` is a loose
-// `Record<string, unknown>`, while extraction needs the parsed `{type, properties, required}`;
-// the wire `ExtractedDraft` is `{yaml, notes}` returned by the platform, while extraction produces
-// `{yaml, candidates}` — the structured twin of the YAML comments, because comments are not API.
-// Unifying them is a real follow-up; aliasing keeps both honest until then.
-export { extractFromToolsList } from './extract/mcp.js';
-export type {
-  ExtractOptions,
-  ExtractedDraft as ExtractionResult,
-  McpTool as ExtractionTool,
-  McpToolProperty as ExtractionToolProperty,
-  McpToolsList as ExtractionToolsList,
-} from './extract/mcp.js';
-
-// IMPORT — land an extracted surface on the platform as a draft VIAAction.
-export { importActionDraft, toWireTools } from './platform/import-action.js';
-export type { ImportActionOptions, ImportActionResult } from './platform/import-action.js';
-
 // The MCP CLIENT — the other direction: consuming the Humanos connector's tools with the
 // organization's API key (journey A4 / direction D3 in spec/MCP-JOURNEYS.md).
 export { createViaMcpClient, signRequest, ViaMcpAuthError } from './mcp/client.js';
@@ -108,16 +84,14 @@ export type { ViaMcpClient, ViaMcpClientOptions, ViaToolResult } from './mcp/cli
 export { McpGuardVerifier, McpVerifierError, getMandates, getPolicy, policyMandates, coveringMandate, mandateCoverage } from './mcp/guard-verifier.js';
 export type { HeldMandate, GuardMandate, AgentPolicy, ToolAccess, PolicyMandates, PolicyMandatesOptions } from './mcp/guard-verifier.js';
 
-// Asking a person for a mandate: a control's limits, the request, and its answer, waited for.
-export { getAction, requestMandate, toolLimits, mandateStatus, waitForMandate, AUTHORIZATION_DEFAULT_MS, WAIT_DEFAULT_MS } from './mcp/mandate-request.js';
-export type { ActionView, ActionParam, MandateRequestInput, RequestedTool, MandateRequested, MandateStatus, WaitForMandateOptions } from './mcp/mandate-request.js';
+// Asking a person for a mandate: the request, and its answer, waited for.
+export { requestMandate, toolLimits, mandateStatus, waitForMandate, WAIT_DEFAULT_MS } from './mcp/mandate-request.js';
+export type { MandateRequestInput, RequestedTool, MandateRequested, MandateStatus, WaitForMandateOptions } from './mcp/mandate-request.js';
 export type { StdioTransport } from './mcp/stdio.js';
 
 // The wire contract.
 export type {
   VerifyOutcome,
-  ExposurePolicy,
-  CompiledLike,
   GuardVerifier,
   VerifyInput,
   ReportOutcomeInput,
@@ -127,6 +101,4 @@ export type {
   MandateRequestHint,
   GuardTool,
   McpTool,
-  McpToolsList,
-  ExtractedDraft,
 } from './types.js';

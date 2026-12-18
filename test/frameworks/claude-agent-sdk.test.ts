@@ -27,13 +27,13 @@ describe('Claude Agent SDK built-in tools, with no code: the settings hook gover
   it('a denied Bash call never runs, and the model is told why', async () => {
     const { scene, ran, results } = await runBash('deny');
     expect(ran).toBe(false);
-    expect(scene.decisions).toMatchObject([{ tool: 'Bash', decision: 'deny', reason: 'policy_denied' }]);
+    expect(scene.decisions).toMatchObject([{ tool: 'claude-agent-sdk/Bash', decision: 'deny', reason: 'policy_denied' }]);
     expect(results[0]!.text).toContain('policy_denied');
   });
 
   it('an allowed Bash call runs, and its outcome is reported from the other hook process', async () => {
     const { scene, ran } = await runBash('allow');
     expect(ran).toBe(true);
-    expect(scene.outcomes).toEqual([{ decisionEventId: scene.decisions[0]!.eventId, outcome: 'completed' }]);
+    expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'completed' }]);
   });
 });

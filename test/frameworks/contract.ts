@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import type { McpServerSpec } from '../../src/mcp/upstream.js';
 import { defaultPlainReason } from '../../src/mcp/server.js';
-import type { TestAccess } from '../../src/testing.js';
+import type { TestAccess } from '../harness/connector.js';
 import type { Via } from '../../src/via.js';
 import { CALL_PROOF_META_KEY } from '@humanos-ai/via-sdk';
 import { agentScene, PROXY, type AgentScene } from '../harness/agent.js';
@@ -180,22 +180,22 @@ export function runContract(driver: FrameworkDriver): void {
     scenario('allow', 'allow: the tool runs, its outcome is reported, and the model gets its result', async () => {
       const { scene, ran, results } = await play(driver, { policy: { lookup_order: 'allow' }, steps: [{ calls: [LOOKUP] }] });
       expect(ran).toEqual([{ tool: 'lookup_order', args: { order_id: 'A-1' } }]);
-      expect(scene.decisions).toMatchObject([{ tool: 'lookup_order', decision: 'allow' }]);
-      expect(scene.outcomes).toEqual([{ decisionEventId: scene.decisions[0]!.eventId, outcome: 'completed' }]);
+      expect(scene.decisions).toMatchObject([{ tool: expect.stringMatching(/(^|\/)lookup_order$/), decision: 'allow' }]);
+      expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'completed' }]);
       expect(results[0]!.text).toContain('A-1');
     });
 
     scenario('deny', 'deny: the tool never runs, nothing is reported, and the model is told why', async () => {
       const { scene, ran, results } = await play(driver, { policy: { issue_refund: 'deny' }, steps: [{ calls: [REFUND] }] });
       expect(ran).toEqual([]);
-      expect(scene.decisions).toMatchObject([{ tool: 'issue_refund', decision: 'deny', reason: 'policy_denied' }]);
+      expect(scene.decisions).toMatchObject([{ tool: expect.stringMatching(/(^|\/)issue_refund$/), decision: 'deny', reason: 'policy_denied' }]);
       expect(scene.outcomes).toEqual([]);
       expect(told(results[0]!.text, 'policy_denied')).toBe(true);
     });
 
     scenario('tool-error', 'a tool error is reported as failed, and the model sees the error', async () => {
       const { scene, results, error } = await play(driver, { policy: { lookup_order: 'allow' }, steps: [{ calls: [LOOKUP] }], local: { failing: ['lookup_order'] }, allowRunError: driver.toolErrorsThrow ?? false });
-      expect(scene.outcomes).toEqual([{ decisionEventId: scene.decisions[0]!.eventId, outcome: 'failed', error: 'order store down' }]);
+      expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'failed', error: 'order store down' }]);
       if (driver.toolErrorsThrow) expect(String(error)).toContain('order store down');
       else expect(results[0]!.text).toContain('order store down');
     });
@@ -203,7 +203,7 @@ export function runContract(driver: FrameworkDriver): void {
     scenario('delegate', 'Delegate: refused mandate_required while no mandate covers it', async () => {
       const { scene, ran, results } = await play(driver, { policy: { issue_refund: 'mandate' }, steps: [{ calls: [REFUND] }] });
       expect(ran).toEqual([]);
-      expect(scene.decisions).toMatchObject([{ tool: 'issue_refund', decision: 'deny', reason: 'mandate_required' }]);
+      expect(scene.decisions).toMatchObject([{ tool: expect.stringMatching(/(^|\/)issue_refund$/), decision: 'deny', reason: 'mandate_required' }]);
       expect(told(results[0]!.text, 'mandate_required')).toBe(true);
     });
 
@@ -214,7 +214,7 @@ export function runContract(driver: FrameworkDriver): void {
       });
       expect(ran.map((r) => r.args.order_id).sort()).toEqual(['A-1', 'A-2']);
       expect(scene.decisions).toHaveLength(2);
-      expect(new Set(scene.outcomes.map((o) => o.decisionEventId))).toEqual(new Set(scene.decisions.map((d) => d.eventId)));
+      expect(new Set(scene.outcomes.map((o) => o.decisionEvent))).toEqual(new Set(scene.decisions.map((d) => d.decisionEvent)));
     });
 
     scenario('down', 'Humanos unreachable: the tool never runs', async () => {
@@ -228,7 +228,7 @@ export function runContract(driver: FrameworkDriver): void {
       // A framework that rethrows tool errors may end the run on the refusal (LangChain with @langchain/mcp-adapters 1,
       // which raises an MCP error result): what was decided and what reached the server are the checks then.
       const { scene, results, error } = await play(driver, { policy: { lookup_order: 'allow', issue_refund: 'deny' }, steps: [{ calls: [LOOKUP, REFUND] }], local: false, stdio, allowRunError: driver.toolErrorsThrow ?? false });
-      expect(scene.decisions.map((d) => [d.tool, d.decision]).sort()).toEqual([['issue_refund', 'deny'], ['lookup_order', 'allow']]);
+      expect(scene.decisions.map((d) => [d.tool, d.decision]).sort()).toEqual([['orders/issue_refund', 'deny'], ['orders/lookup_order', 'allow']]);
       expect(stdio.received().map((c) => c.tool)).toEqual(['lookup_order']);
       expect(scene.humanos.declared.some((d) => d.services.includes(ORDERS) && d.tools.length === 2)).toBe(true);
       if (!error) {
@@ -247,7 +247,7 @@ export function runContract(driver: FrameworkDriver): void {
         callProof: true,
         allowRunError: driver.toolErrorsThrow ?? false,
       });
-      expect(scene.decisions.map((d) => [d.tool, d.decision]).sort()).toEqual([['issue_refund', 'deny'], ['lookup_order', 'allow']]);
+      expect(scene.decisions.map((d) => [d.tool, d.decision]).sort()).toEqual([['orders/issue_refund', 'deny'], ['orders/lookup_order', 'allow']]);
       expect(http.received.map((c) => c.tool)).toEqual(['lookup_order']);
       if (driver.callProofOverHttp) expect(http.received[0]!.meta?.[CALL_PROOF_META_KEY]).toBe('decision-token');
     });

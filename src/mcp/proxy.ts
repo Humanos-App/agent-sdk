@@ -1,8 +1,7 @@
 /**
  * THE GOVERNING PROXY — `ViaGuard` in front of MCP servers you did not write.
  *
- * `startViaMcpServer` governs tools that live in the same process. This is its sibling for the
- * other case: an agent that uses someone else's MCP servers (Slack's, Gmail's, a payments API).
+ * For an agent that uses someone else's MCP servers (Slack's, Gmail's, a payments API).
  * The agent connects to the proxy; the proxy connects to the servers; every `tools/call` passes
  * the same guard an embedded agent runs — challenge, a proof over THIS call signed with the
  * proxy's own key, `verify` on Humanos — and only an allow reaches the server. The servers'
@@ -18,9 +17,7 @@
  * verifier refuses `tool_changed` lists the tool's server again by itself and is presented once
  * more from the new definition (v0.4 §15.7.2). Per call, one guard for the agent: the
  * organization's policy decides first (v0.3 §21.3), and a held mandate is presented only for a
- * tool the policy leaves to a person's mandate (the person's `allowed_tools` or a pinned action's
- * `tools` naming the tool, else a pinned action declaring every parameter the tool takes, else a
- * plain authorization; one on the control the policy names first). The outcome is reported.
+ * tool the policy leaves to a person's mandate (one that lists the tool by its key). The outcome is reported.
  */
 import { ViaDeniedError, ViaGuard } from '../guard.js';
 import type { ViaAgentKey } from '../key-provider.js';
@@ -60,11 +57,8 @@ export interface ViaMcpProxyConfig {
   onWarning?: (message: string) => void;
   /** `observe` records denials and runs the tool anyway (the adoption ramp); default `enforce`. */
   mode?: 'observe' | 'enforce';
-  /**
-   * Override which held mandate a call presents, for a tool the organization's policy leaves to a person's mandate.
-   * `preferred`: the action versions the policy names for it.
-   */
-  mandateFor?: (tool: ProxiedTool, held: GuardMandate[], preferred: string[]) => GuardMandate | undefined;
+  /** Override which held mandate a call presents, for a tool the organization's policy leaves to a person's mandate. */
+  mandateFor?: (tool: ProxiedTool, held: GuardMandate[]) => GuardMandate | undefined;
   /**
    * What to add to the upstream call now that a decision exists — `_meta`, and headers over HTTP.
    * Without it, the call carries the call proof when the verifier made one ({@link callProofExtra}); with it, what
@@ -137,16 +131,9 @@ export function declaredParams(schema: Record<string, unknown> | undefined): Rec
   return out;
 }
 
-/** The parameters a tool takes, from its schema. */
-const paramsOf = (tool: ProxiedTool): string[] => Object.keys(((tool.definition.inputSchema ?? {}) as { properties?: Record<string, unknown> }).properties ?? {});
-
-/**
- * Which held mandate a call presents (`coveringMandate`): exact first — the person's `allowed_tools`, or the pinned
- * action's `tools` (v0.3 §0.6.1), names the tool — then a pinned action that lists no tools and declares every
- * parameter the tool takes, then a plain authorization; at each rank, one pinning a `preferred` action version first.
- */
-export function pickMandate(tool: ProxiedTool, held: GuardMandate[], preferred: string[] = []): GuardMandate | undefined {
-  return coveringMandate(tool.upstreamName, paramsOf(tool), held, preferred);
+/** Which held mandate a call presents (`coveringMandate`): one that lists the tool by its key. */
+export function pickMandate(tool: ProxiedTool, held: GuardMandate[]): GuardMandate | undefined {
+  return coveringMandate(held, guardTool(tool.service, tool.upstreamName)?.key);
 }
 
 export async function startViaMcpProxy(cfg: ViaMcpProxyConfig): Promise<ViaMcpProxy> {
@@ -226,10 +213,10 @@ export async function startViaMcpProxy(cfg: ViaMcpProxyConfig): Promise<ViaMcpPr
 
   // ── the policy and the mandates this actor holds, read once and again on a `mandate_required` ──
   const mandates = policyMandates(cfg.humanos, cfg.did, {
-    // Rules and policies speak of the upstream's name: a name two services share picks by the first one's schema.
-    pick: (call, held, preferred) => {
-      const tool = tools.find((t) => t.upstreamName === call.tool);
-      return tool ? pick(tool, held, preferred) : coveringMandate(call.tool, [], held, preferred);
+    // The call names its tool by its key: a name two services share is told apart by its service.
+    pick: (call, held) => {
+      const tool = tools.find((t) => guardTool(t.service, t.upstreamName)?.key === call.key);
+      return tool ? pick(tool, held) : coveringMandate(held, call.key);
     },
   });
   await mandates.read();

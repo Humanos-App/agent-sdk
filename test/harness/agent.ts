@@ -8,9 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { storedSoftwareKey, type StoredKey } from '../../src/key-provider.js';
-import { createTestVerifier, type TestAccess, type TestDecision, type TestOutcome } from '../../src/testing.js';
 import { via, type Via } from '../../src/via.js';
-import { fakeConnector, serveConnector, withCallProof, type FakeConnector } from './connector.js';
+import { fakeConnector, policyVerifier, serveConnector, withCallProof, type FakeConnector, type TestAccess, type TestDecision, type TestOutcome } from './connector.js';
 
 export const AGENT_DID = 'did:web:humanos.tech:agent:test';
 
@@ -42,7 +41,7 @@ export async function agentScene(policy: Record<string, TestAccess>, options: { 
   const key = await storedSoftwareKey(join(home, 'agent-key.json'));
   key.save(AGENT_DID);
 
-  const t = createTestVerifier({ rules: [], userParams: {}, agentKey: key, policy: { tools: policy } });
+  const t = policyVerifier({ agentKey: key, tools: policy });
   const humanos = fakeConnector(options.callProof ? withCallProof(t.verifier) : t.verifier, AGENT_DID, { ...policy, ...options.reported });
   const served = await serveConnector(humanos, CREDENTIALS);
   const env = {

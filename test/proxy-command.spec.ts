@@ -5,8 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseProxyArgs, startProxyCommand } from '../src/cli/proxy.js';
 import { softwareKey } from '../src/key-provider.js';
-import { createTestVerifier } from '../src/testing.js';
-import { fakeConnector } from './harness/connector.js';
+import { fakeConnector, policyVerifier } from './harness/connector.js';
 
 const AGENT = 'did:web:humanos.tech:agent:a';
 const SERVER = fileURLToPath(new URL('./harness/support-server.mjs', import.meta.url));
@@ -14,7 +13,7 @@ const SERVER = fileURLToPath(new URL('./harness/support-server.mjs', import.meta
 describe('humanos proxy — the governing proxy in front of a real stdio MCP server', () => {
   it('starts the server, declares its tools, allows what the policy allows and refuses the rest', async () => {
     const agentKey = await softwareKey();
-    const t = createTestVerifier({ rules: [], userParams: {}, agentKey, policy: { tools: { lookup_order: 'allow', issue_refund: 'deny' } } });
+    const t = policyVerifier({ agentKey, tools: { lookup_order: 'allow', issue_refund: 'deny' } });
     const connector = fakeConnector(t.verifier, AGENT);
     const proxy = await startProxyCommand(['--service', 'Support desk', '--', process.execPath, SERVER], {
       client: connector.client,
@@ -33,8 +32,8 @@ describe('humanos proxy — the governing proxy in front of a real stdio MCP ser
       const refused = (await call('issue_refund', { order_id: 'A-1', amount_eur: 40 }))?.result as { content: { text: string }[]; isError: boolean };
       expect(refused.isError).toBe(true);
       expect(refused.content[0]!.text).toMatch(/^Blocked by VIA: .*Nothing was sent to Support desk/);
-      expect(t.decisions.map((d) => [d.tool, d.decision])).toEqual([['lookup_order', 'allow'], ['issue_refund', 'deny']]);
-      expect(t.outcomes).toEqual([{ decisionEventId: t.decisions[0]!.eventId, outcome: 'completed' }]);
+      expect(t.decisions.map((d) => [d.tool, d.decision])).toEqual([['support-desk/lookup_order', 'allow'], ['support-desk/issue_refund', 'deny']]);
+      expect(t.outcomes).toEqual([{ decisionEvent: t.decisions[0]!.decisionEvent, outcome: 'completed' }]);
     } finally {
       await proxy.close();
     }

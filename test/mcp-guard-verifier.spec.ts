@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { McpGuardVerifier, McpVerifierError, coveringMandate, getMandates, getPolicy, policyMandates, type AgentPolicy, type GuardMandate } from '../src/mcp/guard-verifier.js';
+import { McpGuardVerifier, McpVerifierError, coveringMandate, getMandates, getPolicy, mandateCoverage, policyMandates, type AgentPolicy, type GuardMandate } from '../src/mcp/guard-verifier.js';
 import type { ViaMcpClient, ViaToolResult } from '../src/mcp/client.js';
 import type { ViaMandateCredential } from '../src/sdk.js';
-import { actionHash } from '../src/sdk.js';
-import { outcomeParams } from '../src/events.js';
 import type { MandateRequestHint } from '../src/types.js';
 
 /** A client double: records every tools/call and answers from a script. */
@@ -46,18 +44,19 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
   });
 
   it('verify: names the agent and sends the mandate ID, NEVER the mandate', async () => {
-    const { client, calls } = fakeClient({ verify: json({ decision: 'allow', evaluations: [], decisionEventId: 'urn:e1' }) });
+    const { client, calls } = fakeClient({ verify: json({ decision: 'allow', evaluations: [], decisionEvent: 'urn:e1' }) });
     const out = await new McpGuardVerifier(client).verify({
       agentDid: AGENT,
       mandate: mandate.id,
-      tool: 'book_load',
-      params: { tool: 'book_load', rate_usd: 900 },
+      tool: 'loads/book_load',
+      params: { rate_usd: 900 },
       pop: 'eyJ.pop.sig',
+      toolDigest: 'sha256-abc',
     });
     expect(out.decision).toBe('allow');
-    expect(out.decisionEventId).toBe('urn:e1');
-    // `params` travel exactly as the guard hashed them — with the `tool` discriminator.
-    expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandate: mandate.id, tool: 'book_load', params: { tool: 'book_load', rate_usd: 900 }, pop: 'eyJ.pop.sig' });
+    expect(out.decisionEvent).toBe('urn:e1');
+    // `params` travel exactly as the guard hashed them: the tool's own inputs.
+    expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandate: mandate.id, tool: 'loads/book_load', params: { rate_usd: 900 }, pop: 'eyJ.pop.sig', toolDigest: 'sha256-abc' });
   });
 
   it('verify and report with no mandate: the policy in its place', async () => {
@@ -76,7 +75,7 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
 
   it('verify and report with no pop when Humanos holds the key: no `pop` field at all (v0.3 §16.14)', async () => {
     const { client, calls } = fakeClient({
-      verify: json({ decision: 'allow', evaluations: [], decisionEventId: 'urn:d' }),
+      verify: json({ decision: 'allow', evaluations: [], decisionEvent: 'urn:d' }),
       report_outcome: json({ recorded: 'urn:o' }),
     });
     const v = new McpGuardVerifier(client);
@@ -89,7 +88,7 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
   });
 
   it('verify: a DENY is an outcome, not an error', async () => {
-    const { client } = fakeClient({ verify: json({ decision: 'deny', reason: 'rule_failed', evaluations: [{ rule: 'cap', result: 'fail' }] }) });
+    const { client } = fakeClient({ verify: json({ decision: 'deny', reason: 'rule_failed', evaluations: [{ in: 'policy', tool: 't', expression: 'params.amount <= 100.0', passed: false }] }) });
     const out = await new McpGuardVerifier(client).verify({ agentDid: AGENT, mandate: mandate.id, tool: 't', params: { tool: 't' }, pop: 'p' });
     expect(out.decision).toBe('deny');
     expect(out.reason).toBe('rule_failed');
@@ -109,15 +108,11 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
     expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandate: mandate.id, decisionEvent: 'urn:e1', outcome: 'failed', error: 'boom', pop: 'p' });
   });
 
-  it('getMandates: shapes the held action into the CompiledLike the guard takes', async () => {
-    const rules = [{ name: 'cap', description: 'd', conditions: [], expression: 'executionParams.rate_usd <= userParams.max' }];
-    const { client, calls } = fakeClient({
-      get_mandate: json([{ mandate, action: { urn: 'urn:via:action:v1', content: { rules } } }, { mandate, action: null }]),
-    });
+  it('getMandates: hands the guard each held mandate, and nothing else the connector sends with it', async () => {
+    const { client, calls } = fakeClient({ get_mandate: json([{ mandate, action: null }, { mandate }]) });
     const held = await getMandates(client, AGENT);
     expect(calls[0]!.args).toEqual({ did: AGENT });
-    expect(held[0]!.compiled.actionVersion.rules).toEqual(rules);
-    expect(held[1]!.compiled.actionVersion.rules).toEqual([]);
+    expect(held).toEqual([{ mandate }, { mandate }]);
   });
 
   it('getPolicy: asks for the agent', async () => {
@@ -126,30 +121,17 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
     expect(await getPolicy(client, AGENT)).toEqual(view);
     expect(calls[0]).toEqual({ name: 'get_policy', args: { agentDid: AGENT } });
   });
-
-  it('outcomeParams is a WIRE CONTRACT — the same golden vectors the platform asserts', () => {
-    // Mirrored in agent-mandate-protocol/packages/shared-backend/.../agent-mandate.service.spec.ts.
-    // The platform REBUILDS this object to check the report PoP's action_hash; a divergence here
-    // fails one test instead of every outcome report in production.
-    expect(actionHash('urn:via:credential:golden', 'report_outcome', outcomeParams('urn:via:event:golden', 'failed', 'carrier timeout'))).toBe(
-      'sha256-4tU+bpbcVH3SreXW2ZiVj8QEQu58OnLZPc0MRfr7cfA=',
-    );
-    expect(actionHash('urn:via:credential:golden', 'report_outcome', outcomeParams('urn:via:event:golden', 'completed'))).toBe(
-      'sha256-2yRGCiqttP5rmvG/RjaNjsM4PPXcubQigkRRiAbYr9Q=',
-    );
-  });
 });
 
-describe('policyMandates — a mandate only for a tool the policy leaves to one (v0.3 §21.3)', () => {
-  const wrap = (v: Record<string, unknown>) => Object.fromEntries(Object.entries(v).map(([k, value]) => [k, { description: k, value }]));
-  const held = (id: string, action: { urn: string; tools?: string[] } | null, userParams: Record<string, unknown> = {}) => ({
-    mandate: { id, credentialSubject: { mandate: { userParams: wrap(userParams) } } },
-    action: action && { urn: action.urn, content: { ...(action.tools ? { tools: action.tools } : {}), rules: [] } },
+describe('policyMandates — a mandate for a tool the policy leaves to one, or one a held mandate lists', () => {
+  /** A held mandate marked 0.4 that lists `keys` (v0.4 §15.2). */
+  const held = (id: string, keys: string[], specVersion = '0.4'): GuardMandate => ({
+    mandate: { id, specVersion, credentialSubject: { mandate: { tools: Object.fromEntries(keys.map((k) => [k, { digest: 'sha256-x', rules: [] }])) } } } as unknown as ViaMandateCredential,
   });
   const policyOf = (tools: AgentPolicy['tools']): AgentPolicy => ({ agent: AGENT, policy: { id: 'urn:via:policy:p', version: 1, default: 'allow' }, tools });
 
   /** A connector whose policy and held mandates the test changes between reads. */
-  function connector(policy: AgentPolicy, mandates: ReturnType<typeof held>[]) {
+  function connector(policy: AgentPolicy, mandates: GuardMandate[]) {
     const state = { policy, mandates, fail: false };
     const reads = { get_policy: 0, get_mandate: 0 };
     const { client } = fakeClient({
@@ -159,75 +141,59 @@ describe('policyMandates — a mandate only for a tool the policy leaves to one 
     return { client, state, reads };
   }
 
-  it('presents none for a tool the policy allows, refuses, restricts or sets nothing for, though a mandate covers it', async () => {
-    const all = held('m', null);
+  it('presents none for a tool the policy allows, refuses, restricts or sets nothing for, when no held mandate lists it', async () => {
     const c = connector(
       policyOf([
-        { tool: 'a', access: 'allow', meaning: '' },
-        { tool: 'd', access: 'deny', meaning: '' },
-        { tool: 'r', access: 'rules', meaning: '' },
-        { tool: 'n', access: 'not_set', meaning: '' },
+        { tool: 'a', key: 'svc/a', access: 'allow' },
+        { tool: 'd', key: 'svc/d', access: 'deny' },
+        { tool: 'r', key: 'svc/r', access: 'rules' },
+        { tool: 'n', key: 'svc/n', access: 'not_set' },
       ]),
-      [all],
+      [held('m', ['svc/other'])],
     );
     const source = policyMandates(c.client, AGENT);
-    for (const tool of ['a', 'd', 'r', 'n', 'undeclared']) expect(await source.mandateFor({ tool, params: { tool } })).toBeUndefined();
+    for (const tool of ['a', 'd', 'r', 'n', 'undeclared']) expect(await source.mandateFor({ tool, params: {}, key: `svc/${tool}` })).toBeUndefined();
     expect(c.reads).toEqual({ get_policy: 1, get_mandate: 1 }); // read once, kept
   });
 
-  it("presents a covering mandate for a Delegate tool, one on the control the policy names first", async () => {
-    const authz = held('authz', null);
-    const named = held('named', { urn: 'urn:via:action:credit:v2', tools: ['issue_credit'] });
-    const other = held('other', { urn: 'urn:via:action:loans:v1', tools: ['issue_credit'] });
-    const c = connector(policyOf([{ tool: 'issue_credit', access: 'mandate', meaning: '', mandateControls: [{ id: 'urn:via:action:credit:v2', name: 'Credit' }] }]), [authz, other, named]);
-    const chosen = await policyMandates(c.client, AGENT).mandateFor({ tool: 'issue_credit', params: { tool: 'issue_credit' } });
-    expect(chosen?.mandate.id).toBe('named');
-    expect(chosen?.compiled).toEqual({ actionVersion: { rules: [] } });
-  });
-
-  it('a Delegate tool with no control named takes any covering mandate, a plain authorization included', async () => {
-    const c = connector(policyOf([{ tool: 'wire', access: 'mandate', meaning: '', mandateControls: [] }]), [held('authz', null)]);
-    expect((await policyMandates(c.client, AGENT).mandateFor({ tool: 'wire', params: { tool: 'wire' } }))?.mandate.id).toBe('authz');
-  });
-
-  it('on a retry reads both again, leaves out the mandate refused, and prefers the actions the refusal named', async () => {
-    const first = held('first', { urn: 'urn:via:action:a:v1', tools: ['wire'] });
-    const second = held('second', { urn: 'urn:via:action:b:v1', tools: ['wire'] });
-    const c = connector(policyOf([{ tool: 'wire', access: 'allow', meaning: '' }]), [first]);
+  it('on a retry reads both again and leaves out the mandate refused', async () => {
+    const first = held('first', ['svc/wire']);
+    const second = held('second', ['svc/wire']);
+    const c = connector(policyOf([{ tool: 'wire', key: 'svc/wire', access: 'allow' }]), []);
     const source = policyMandates(c.client, AGENT);
-    expect(await source.mandateFor({ tool: 'wire', params: { tool: 'wire' } })).toBeUndefined();
+    expect(await source.mandateFor({ tool: 'wire', params: {}, key: 'svc/wire' })).toBeUndefined();
 
-    // Since the read: the policy now leaves the tool to a mandate, and a person has granted another.
-    c.state.policy = policyOf([{ tool: 'wire', access: 'mandate', meaning: '', mandateControls: [] }]);
+    // Since the read: the policy now leaves the tool to a mandate, and a person has granted two.
+    c.state.policy = policyOf([{ tool: 'wire', key: 'svc/wire', access: 'mandate' }]);
     c.state.mandates = [first, second];
-    const retried = await source.mandateFor({ tool: 'wire', params: { tool: 'wire' } }, { refused: 'first', under: [{ id: 'urn:via:action:b:v1' }] });
+    const retried = await source.mandateFor({ tool: 'wire', params: {}, key: 'svc/wire' }, { refused: 'first' });
     expect(retried?.mandate.id).toBe('second');
     expect(c.reads).toEqual({ get_policy: 2, get_mandate: 2 });
     // The new read is kept for the calls after.
-    expect((await source.mandateFor({ tool: 'wire', params: { tool: 'wire' } }))?.mandate.id).toBe('first');
+    expect((await source.mandateFor({ tool: 'wire', params: {}, key: 'svc/wire' }))?.mandate.id).toBe('first');
     expect(c.reads.get_policy).toBe(2);
   });
 
   it('on a retry, the refusal is the fact: a tool the policy view does not list still gets a covering mandate', async () => {
-    const c = connector(policyOf([]), [held('authz', null)]);
-    expect((await policyMandates(c.client, AGENT).mandateFor({ tool: 'undeclared', params: { tool: 'undeclared' } }, {}))?.mandate.id).toBe('authz');
+    const c = connector(policyOf([]), [held('m', ['svc/undeclared'])]);
+    expect((await policyMandates(c.client, AGENT).mandateFor({ tool: 'undeclared', params: {}, key: 'svc/undeclared' }, {}))?.mandate.id).toBe('m');
   });
 
   it('a failed read is not kept: the next call reads again', async () => {
-    const c = connector(policyOf([{ tool: 'wire', access: 'mandate', meaning: '' }]), [held('authz', null)]);
+    const c = connector(policyOf([{ tool: 'wire', key: 'svc/wire', access: 'mandate' }]), [held('m', ['svc/wire'])]);
     c.state.fail = true;
     const source = policyMandates(c.client, AGENT);
-    await expect(source.mandateFor({ tool: 'wire', params: { tool: 'wire' } })).rejects.toBeInstanceOf(McpVerifierError);
+    await expect(source.mandateFor({ tool: 'wire', params: {}, key: 'svc/wire' })).rejects.toBeInstanceOf(McpVerifierError);
     c.state.fail = false;
-    expect((await source.mandateFor({ tool: 'wire', params: { tool: 'wire' } }))?.mandate.id).toBe('authz');
+    expect((await source.mandateFor({ tool: 'wire', params: {}, key: 'svc/wire' }))?.mandate.id).toBe('m');
   });
 
   it('says what a Delegate tool needs from the policy it read, and nothing for any other tool', async () => {
-    const request: MandateRequestHint = { kind: 'guardrail', actionIds: ['urn:via:action:credit:v2'] };
+    const request: MandateRequestHint = { kind: 'limits', tool: 'svc/issue_credit', approvers: ['did:web:humanos.tech:user:ana'] };
     const c = connector(
       policyOf([
-        { tool: 'issue_credit', access: 'mandate', meaning: '', request },
-        { tool: 'search', access: 'allow', meaning: '' },
+        { tool: 'issue_credit', key: 'svc/issue_credit', access: 'mandate', request },
+        { tool: 'search', key: 'svc/search', access: 'allow' },
       ]),
       [],
     );
@@ -237,56 +203,49 @@ describe('policyMandates — a mandate only for a tool the policy leaves to one 
     expect(c.reads).toEqual({ get_policy: 1, get_mandate: 1 });
   });
 
-  it('coveringMandate ranks by coverage first: a preferred control that does not cover the tool is never chosen', () => {
-    const covers = held('covers', { urn: 'urn:a:v1', tools: ['wire'] }) as unknown as GuardMandate;
-    const preferredOnly = held('preferred', { urn: 'urn:b:v1', tools: ['other'] }) as unknown as GuardMandate;
-    expect(coveringMandate('wire', [], [preferredOnly, covers], ['urn:b:v1'])?.mandate.id).toBe('covers');
+  // v0.4 §11 — v0.4 is the only version: a mandate of another covers no tool, so it is never presented.
+  it('a held mandate marked "0.3" covers nothing, and is never presented', async () => {
+    const old = held('old', ['svc/wire'], '0.3');
+    expect(mandateCoverage(old, 'svc/wire')).toBe(0);
+    expect(coveringMandate([old], 'svc/wire')).toBeUndefined();
+    const c = connector(policyOf([{ tool: 'wire', key: 'svc/wire', access: 'mandate' }]), [old]);
+    const source = policyMandates(c.client, AGENT);
+    expect(await source.mandateFor({ tool: 'wire', params: {}, key: 'svc/wire' })).toBeUndefined();
+    expect(await source.mandateFor({ tool: 'wire', params: {}, key: 'svc/wire' }, {})).toBeUndefined();
   });
 });
 
 describe('the connector under a v0.4 policy (limits per tool)', () => {
   const KEY = 'stripe/create_refund';
   const v04 = (id: string, tools: string[]): GuardMandate =>
-    ({ mandate: { id, specVersion: '0.4', credentialSubject: { mandate: { tools: Object.fromEntries(tools.map((t) => [t, { digest: 'sha256-x', rules: [] }])) } } } as unknown as ViaMandateCredential, action: null, compiled: { actionVersion: { rules: [] } } });
+    ({ mandate: { id, specVersion: '0.4', credentialSubject: { mandate: { tools: Object.fromEntries(tools.map((t) => [t, { digest: 'sha256-x', rules: [] }])) } } } as unknown as ViaMandateCredential });
 
   // v0.4 §15.3: the call names the definition it was made from, and the wire carries it.
-  it('verify: sends the digest of the definition, an empty one included, and none under v0.3', async () => {
+  it('verify: sends the digest of the definition, an empty one included', async () => {
     const { client, calls } = fakeClient({ verify: json({ decision: 'allow', evaluations: [] }) });
     const v = new McpGuardVerifier(client);
     await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: { amount: 5 }, pop: 'p', toolDigest: 'sha256-abc' });
     await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: {}, pop: 'p', toolDigest: '' });
-    await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: 'create_refund', params: { tool: 'create_refund' }, pop: 'p' });
-    expect(calls.map((c) => c.args.toolDigest)).toEqual(['sha256-abc', '', undefined]);
-    expect(calls[2]!.args).not.toHaveProperty('toolDigest');
+    expect(calls.map((c) => c.args.toolDigest)).toEqual(['sha256-abc', '']);
   });
 
   it('verify: hands back what a v0.4 refusal names — the tool, who may grant it, the input, the words', async () => {
-    const answer = { decision: 'deny', reason: 'mandate_required', evaluations: [{ in: 'urn:via:policy:p#2', tool: KEY, rule: 0, result: 'pass' }], tool: KEY, approvers: ['did:web:humanos.tech:user:ana'], policyDigest: 'sha256-d' };
+    const answer = { decision: 'deny', reason: 'mandate_required', evaluations: [{ in: 'policy', tool: KEY, expression: 'true', passed: true }], tool: KEY, approvers: ['did:web:humanos.tech:user:ana'], policyDigest: 'sha256-d' };
     const { client } = fakeClient({ verify: json(answer) });
     expect(await new McpGuardVerifier(client).verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: KEY, params: {}, pop: 'p', toolDigest: 'sha256-abc' })).toEqual(answer);
-  });
-
-  // Not the protocol's: only a connector that still decides the v0.3 way says anything, and it says `0.3`.
-  it('policyVersion: hands back what get_policy says of how it decides, and nothing when it says nothing', async () => {
-    const policy = { agent: AGENT, specVersion: '0.3', policy: { id: 'urn:via:policy:p', version: 2, default: 'deny' }, tools: [] };
-    const { client, calls } = fakeClient({ get_policy: json(policy) });
-    expect(await new McpGuardVerifier(client).policyVersion({ agentDid: AGENT })).toBe('0.3');
-    expect(calls).toEqual([{ name: 'get_policy', args: { agentDid: AGENT } }]);
-    const { client: v03 } = fakeClient({ get_policy: json({ ...policy, specVersion: undefined }) });
-    expect(await new McpGuardVerifier(v03).policyVersion({ agentDid: AGENT })).toBeUndefined();
   });
 
   // v0.4 §15.2: a v0.4 mandate lists its tools by their key, and covers those alone.
   it('a v0.4 mandate covers the tools it lists by key, and nothing else', () => {
     const held = [v04('m-other', ['stripe/list_refunds']), v04('m-refund', [KEY])];
-    expect(coveringMandate('create_refund', [], held, [], KEY)?.mandate.id).toBe('m-refund');
-    expect(coveringMandate('create_refund', [], held, [], 'stripe/delete_customer')).toBeUndefined();
-    expect(coveringMandate('create_refund', [], held)).toBeUndefined(); // with no key, a v0.4 mandate covers nothing
+    expect(coveringMandate(held, KEY)?.mandate.id).toBe('m-refund');
+    expect(coveringMandate(held, 'stripe/delete_customer')).toBeUndefined();
+    expect(coveringMandate(held)).toBeUndefined(); // with no key, a v0.4 mandate covers nothing
   });
 
   it('policyMandates: presents a held v0.4 mandate that lists the tool at once, with no refusal first', async () => {
     const policy: AgentPolicy = { agent: AGENT, policy: { id: 'urn:via:policy:p', version: 2, default: 'deny' }, tools: [] };
-    const { client } = fakeClient({ get_policy: json(policy), get_mandate: json([{ mandate: v04('m-refund', [KEY]).mandate, action: null }]) });
+    const { client } = fakeClient({ get_policy: json(policy), get_mandate: json([{ mandate: v04('m-refund', [KEY]).mandate }]) });
     const source = policyMandates(client, AGENT);
     expect((await source.mandateFor({ tool: 'create_refund', params: { amount: 5 }, key: KEY }))?.mandate.id).toBe('m-refund');
     expect(await source.mandateFor({ tool: 'list_refunds', params: {}, key: 'stripe/list_refunds' })).toBeUndefined();
@@ -296,7 +255,6 @@ describe('the connector under a v0.4 policy (limits per tool)', () => {
   it("policyMandates: under a v0.4 policy reads a tool by its key, so a tool of the same name on another service is not mistaken for it", async () => {
     const policy: AgentPolicy = {
       agent: AGENT,
-      specVersion: '0.4',
       policy: { id: 'urn:via:policy:p', version: 2, default: 'mandate' },
       rules: [],
       tools: [
@@ -305,7 +263,7 @@ describe('the connector under a v0.4 policy (limits per tool)', () => {
       ],
     };
     const held = v04('m-refund', [KEY]);
-    const { client } = fakeClient({ get_policy: json(policy), get_mandate: json([{ mandate: held.mandate, action: null }]) });
+    const { client } = fakeClient({ get_policy: json(policy), get_mandate: json([{ mandate: held.mandate }]) });
     // A picker that would hand over any mandate it is asked for: only the policy's reading decides whether it is asked.
     const source = policyMandates(client, AGENT, { pick: (_call, candidates) => candidates[0] });
     // Stripe's is left to a person: a held mandate is looked for. Adyen's is the policy's own to decide: none is presented.
@@ -313,4 +271,3 @@ describe('the connector under a v0.4 policy (limits per tool)', () => {
     expect(await source.mandateFor({ tool: 'create_refund', params: {}, key: 'adyen/create_refund' })).toBeUndefined();
   });
 });
-

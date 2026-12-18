@@ -25,11 +25,7 @@ import type { AgentOutcomeKind } from './sdk.js';
  */
 export const AGENT_OUTCOME_EVENTS = ['ACTION_COMPLETED', 'ACTION_FAILED'] as const;
 
-/**
- * The exact params object BOTH sides hash for the report PoP (`action_hash` binds it, A6). The VIA
- * SDK's own since 0.6.0, so the guard and the verifier build it with one function.
- */
-export { outcomeParams, type AgentOutcomeKind } from './sdk.js';
+export type { AgentOutcomeKind } from './sdk.js';
 
 /**
  * Map a prototype outcome kind onto the EventType. (Since the sdk-v03 cutover

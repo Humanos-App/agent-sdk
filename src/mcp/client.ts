@@ -26,7 +26,7 @@ import { SDK_VERSION } from '../version.js';
  * The VIA protocol versions this SDK makes calls under, stated to Humanos at the MCP handshake
  * (`capabilities.experimental.via.specVersions`). Stated only: the organization sets the version an agent is under.
  */
-export const SPEC_VERSIONS = ['0.3', '0.4'] as const;
+export const SPEC_VERSIONS = ['0.4'] as const;
 
 /** Sent as `clientInfo.version`: package.json's, written at build (scripts/write-version.mjs). */
 export { SDK_VERSION };

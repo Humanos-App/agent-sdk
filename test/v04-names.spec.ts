@@ -19,7 +19,7 @@ import { ToolRegistry } from '../src/mcp/tool-registry.js';
 import { createViaMcp } from '../src/mcp/transport.js';
 import { inProcessUpstream } from '../src/mcp/upstream.js';
 import { decodePoP, limitsActionHash, limitsOutcomeParams, actionHash, toolDefinitionDigest } from '../src/sdk.js';
-import { createLimitsTestVerifier, createTestVerifier, type LimitsPolicy, type ToolDefinition } from '../src/testing.js';
+import { createLimitsTestVerifier, type LimitsPolicy, type ToolDefinition } from '../src/testing.js';
 import type { ChallengeGrant, GuardTool, GuardVerifier, VerifyInput, VerifyOutcome } from '../src/types.js';
 import { fakeConnector } from './harness/connector.js';
 
@@ -258,11 +258,10 @@ describe('tool_changed where the tools come from an MCP server', () => {
 describe('the challenge: its end is `exp`, and no proof is sent with a nonce past it (v0.4 §15.11)', () => {
   const now = Math.floor(Date.now() / 1000);
 
-  it('reads `exp`, and falls back to `iat + ttl` for a verifier that still sends a life', () => {
-    expect(challengeEnd({ iat: 100, exp: 220 })).toBe(220);
-    expect(challengeEnd({ iat: 100, exp: 220, ttl: 5 })).toBe(220);
-    expect(challengeEnd({ iat: 100, ttl: 60 })).toBe(160);
-    expect(challengeEnd({ iat: 100 })).toBeUndefined();
+  it('reads `exp`, and nothing else', () => {
+    expect(challengeEnd({ exp: 220 })).toBe(220);
+    expect(challengeEnd({})).toBeUndefined();
+    expect(challengeEnd({ iat: 100, ttl: 60 } as never)).toBeUndefined(); // v0.3's life in seconds is not read
   });
 
   async function over(grants: Omit<ChallengeGrant, 'nonce' | 'aud'>[]) {
@@ -280,13 +279,6 @@ describe('the challenge: its end is `exp`, and no proof is sent with a nonce pas
 
   it('a challenge already past its `exp` is not signed over: a new one is asked for', async () => {
     const { guard, verified, asked } = await over([{ iat: now - 300, exp: now - 180 }, { iat: now, exp: now + 120 }]);
-    expect((await guard.check('list_refunds', {})).decision).toBe('allow');
-    expect(asked()).toBe(2);
-    expect(verified.map(nonceOf)).toEqual(['n-2']);
-  });
-
-  it('an older verifier’s `ttl` ends the nonce at `iat + ttl`', async () => {
-    const { guard, verified, asked } = await over([{ iat: now - 300, ttl: 60 }, { iat: now, ttl: 60 }]);
     expect((await guard.check('list_refunds', {})).decision).toBe('allow');
     expect(asked()).toBe(2);
     expect(verified.map(nonceOf)).toEqual(['n-2']);
@@ -335,14 +327,8 @@ describe('what the guard sends and signs under a v0.4 policy (v0.4 §15.3, §15.
     expect(decodePoP(report.pop).payload!.action_hash).toBe(actionHash('urn:via:credential:m1', 'report_outcome', limitsOutcomeParams('urn:via:event:d1', 'completed')));
   });
 
-  it('for one release the test verifiers read the old input names as the new ones', async () => {
+  it('the test verifier reads only v0.4’s input names: v0.3’s `decisionEventId` names no decision', async () => {
     const agentKey = await softwareKey();
-    const t = createTestVerifier({ rules: [], userParams: {}, policy: { tools: { pay: 'mandate' } } });
-    const old = { agentDid: AGENT, mandateId: t.mandate.id, tool: 'pay', params: { tool: 'pay' } } as unknown as VerifyInput;
-    const answered = await t.verifier.verify(old);
-    expect(answered.decision).toBe('allow');
-    expect(await t.verifier.reportOutcome({ agentDid: AGENT, decisionEventId: answered.decisionEventId, outcome: 'completed' } as never)).toEqual({ recorded: {} });
-
     const limits = createLimitsTestVerifier({ policy: policyPinning(KEY, NEW), definitions: { [KEY]: NEW }, agentKey, agentDid: AGENT });
     expect(await limits.verifier.reportOutcome({ agentDid: AGENT, decisionEventId: 'urn:via:event:none', outcome: 'completed' } as never)).toEqual({ rejected: 'decision_not_found' });
   });
@@ -383,13 +369,10 @@ describe('a refusal: its code, why, and the next step (v0.4 §15.8)', () => {
     expect(step).toMatch(/params\.amount <= 120\.0 \(in the mandate\)/);
     expect(step).not.toMatch(/5000/);
     expect(nextStep({ reason: 'rule_failed' })).toMatch(/evaluations name the expression/);
-    // A v0.3 answer names its rule.
-    expect(nextStep({ reason: 'rule_failed', evaluations: [{ rule: 'cap', result: 'fail' }] })).toMatch(/did not hold: cap\./);
   });
 
-  it('keeps a v0.3 answer readable: policy_denied and semantic_review', () => {
+  it('policy_denied, which a connector may still name as an agent’s standing, reads in plain words and is not retried', () => {
     expect(defaultPlainReason('policy_denied')).toBe('the organization’s policy does not allow it');
-    expect(defaultPlainReason('semantic_review')).toMatch(/the person is being asked again/);
     expect(nextStep({ reason: 'policy_denied' })).toBe('Do not retry.');
     expect(blocked('policy_denied')).toBe('Blocked by Humanos (policy_denied): the organization’s policy does not allow it. Nothing was run. Do not retry.');
   });

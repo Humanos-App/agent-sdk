@@ -15,16 +15,14 @@
  *    `challenge` / `report_outcome` means the request could not be answered (an agent outside the
  *    caller's organization, a caller without an org key), which is thrown.
  *
- * Also here, the agent's startup questions: `getMandates` ("which mandates do I hold?"), with the
- * pinned action's rules so the guard's advisory pre-flight has something to evaluate; `getPolicy`
+ * Also here, the agent's startup questions: `getMandates` ("which mandates do I hold?"); `getPolicy`
  * ("what does my organization's policy let me do?"); and `policyMandates`, the guard's mandate
  * source built on both.
  */
 import type { ViaMcpClient } from './client.js';
 import type { CallMandate, MandateSource } from '../guard.js';
-import type { ActionRule, ViaEvent, ViaMandateCredential } from '../sdk.js';
-import { unwrapUserParamValues } from '../sdk.js';
-import type { ChallengeGrant, CompiledLike, GuardVerifier, MandateRequestHint, ReportOutcomeInput, VerifyInput, VerifyOutcome } from '../types.js';
+import type { ViaEvent, ViaMandateCredential } from '../sdk.js';
+import type { ChallengeGrant, GuardVerifier, MandateRequestHint, ReportOutcomeInput, VerifyInput, VerifyOutcome } from '../types.js';
 
 /** Raised when the connector could not answer a verifier call — distinct from a deny. */
 export class McpVerifierError extends Error {
@@ -77,20 +75,12 @@ export class McpGuardVerifier implements GuardVerifier {
       params: input.params,
       ...(input.pop ? { pop: input.pop } : {}),
       ...(input.audience ? { audience: input.audience } : {}),
-      // v0.4 §15.3 — under a v0.4 policy: the digest of the definition the call was made from. Sent even when empty,
+      // v0.4 §15.3 — the digest of the definition the call was made from. Sent even when empty,
       // so a call that names no definition is refused by the verifier, not by an argument's absence.
       ...(input.toolDigest !== undefined ? { toolDigest: input.toolDigest } : {}),
     });
     if (r.isError) throw new McpVerifierError('verify', r.text);
     return parse<VerifyOutcome>('verify', r.text);
-  }
-
-  /**
-   * `"0.3"` where the connector still decides calls the v0.3 way and says so in `get_policy`; nothing otherwise. Asked
-   * by the guard only when Humanos holds the agent's key, where it has no challenge to read.
-   */
-  async policyVersion(input: { agentDid: string }): Promise<string | undefined> {
-    return (await getPolicy(this.client, input.agentDid)).specVersion;
   }
 
   async reportOutcome(input: ReportOutcomeInput): Promise<{ recorded: unknown } | { rejected: string }> {
@@ -110,29 +100,17 @@ export class McpGuardVerifier implements GuardVerifier {
 /** One held mandate, as `get_mandate` returns it. */
 export interface HeldMandate {
   mandate: ViaMandateCredential;
-  /**
-   * The pinned, published action version — `content` holds the rules the guard pre-flights, and the tools it
-   * covers (`tools`, v0.3 §0.6.1) when it lists them.
-   */
-  action: { urn: string; content: { rules?: ActionRule[]; tools?: string[] } } | null;
 }
 
-/** A held mandate ready for the guard: its pinned action's rules as the `CompiledLike` the pre-flight takes. */
-export type GuardMandate = CallMandate & { compiled: CompiledLike; action: HeldMandate['action'] };
+/** A held mandate ready for the guard. */
+export type GuardMandate = CallMandate;
 
-/**
- * The ACTIVE mandates bound to an agent, from the platform's record — with each one's action
- * shaped as the `CompiledLike` the guard takes.
- */
+/** The ACTIVE mandates bound to an agent, from the platform's record. */
 export async function getMandates(client: ViaMcpClient, did: string): Promise<GuardMandate[]> {
   const r = await client.callTool('get_mandate', { did });
   if (r.isError) throw new McpVerifierError('get_mandate', r.text);
   const held = parse<HeldMandate[]>('get_mandate', r.text);
-  return held.map((h) => ({
-    mandate: h.mandate,
-    action: h.action,
-    compiled: { actionVersion: { rules: h.action?.content.rules ?? [] } },
-  }));
+  return held.map((h) => ({ mandate: h.mandate }));
 }
 
 /**
@@ -151,8 +129,6 @@ export type ToolAccess = 'allow' | 'rules' | 'mandate' | 'deny' | 'not_set';
 /** `get_policy`'s answer: the organization's policy as the agent's own calls meet it, for the tools it declared. */
 export interface AgentPolicy {
   agent: string;
-  /** Not the protocol's (v0.4 §15.7: a policy has no marker). `"0.3"` from a connector that decides the v0.3 way. */
-  specVersion?: string;
   /** A refusal every call meets whatever the tool (`actor_suspended`, …); absent when the agent may act. */
   standing?: string;
   /** `default`: what a tool no entry names gets (v0.3 §21.1; v0.4 §15.1: `allow`, `deny` or `mandate`). */
@@ -163,8 +139,6 @@ export interface AgentPolicy {
     tool: string;
     service?: string;
     access: ToolAccess;
-    /** What the access means for the agent, in one sentence. v0.3 only. */
-    meaning?: string;
     /** v0.4 §15.3 — the tool's key (`server/name`, `own/name` for a tool declared under no service). */
     key?: string;
     /** v0.4 §15.3 — the digest of the definition a member reviewed: what a call's `toolDigest` must be. */
@@ -181,10 +155,6 @@ export interface AgentPolicy {
     reviewer?: 'required';
     /** v0.4 §14.3 — per parameter, the kinds of personal data that may be filled into it. */
     fill?: Record<string, string | string[]>;
-    /** `rules`: every control the call must pass, its rules in words and its limits. */
-    controls?: { id: string; name: string; rules: string[]; limits: { name: string; value: unknown; description?: string }[] }[];
-    /** `mandate`: the mandate controls made for the tool, narrowed to the one the policy names when it names one. */
-    mandateControls?: { id: string; name: string }[];
     /** `mandate`: what to ask a person for (`requestMandate`). */
     request?: MandateRequestHint;
   }[];
@@ -198,51 +168,26 @@ export async function getPolicy(client: ViaMcpClient, agentDid: string): Promise
 }
 
 /**
- * How well a held mandate covers a tool: 3 when it names the tool (the person's `allowed_tools`, or the pinned
- * action's `tools`, v0.3 §0.6.1), 2 when its pinned action lists no tools and declares every parameter given, 1 for a
- * plain authorization, 0 not at all. A mandate whose `allowed_tools`, or whose action's `tools`, leaves the tool out
- * never covers it: the person already said no, or the action would refuse it `tool_not_covered`.
+ * Whether a held mandate covers a tool: 3 when it lists the tool by its key (v0.4 §15.2), 0 otherwise. A mandate not
+ * marked 0.4 covers nothing.
  */
-export function mandateCoverage(h: GuardMandate, tool: string, params: string[], key?: string): number {
-  // v0.4 §15.2 — a mandate marked 0.4 lists its tools by their key, and covers those alone.
-  if ((h.mandate as { specVersion?: string }).specVersion === '0.4') {
-    const listed = h.mandate.credentialSubject.mandate.tools ?? {};
-    return key !== undefined && Object.prototype.hasOwnProperty.call(listed, key) ? 3 : 0;
-  }
-  const up = unwrapUserParamValues(h.mandate.credentialSubject.mandate.userParams as never);
-  if (Array.isArray(up.allowed_tools)) return (up.allowed_tools as unknown[]).includes(tool) ? 3 : 0;
-  if (!h.action) return 1;
-  const listed = h.action.content?.tools;
-  if (Array.isArray(listed)) return listed.includes(tool) ? 3 : 0;
-  const declared = ((h.action.content ?? {}) as { executionParams?: Record<string, unknown> }).executionParams ?? {};
-  // A tool with no parameters says nothing about which action is its: only an exact match or an authorization.
-  return params.length > 0 && params.every((p) => p in declared) ? 2 : 0;
+export function mandateCoverage(h: GuardMandate, key?: string): number {
+  if ((h.mandate as { specVersion?: string }).specVersion !== '0.4') return 0;
+  const listed = h.mandate.credentialSubject.mandate.tools ?? {};
+  return key !== undefined && Object.prototype.hasOwnProperty.call(listed, key) ? 3 : 0;
 }
 
-/**
- * The held mandate that best covers a tool (`mandateCoverage`), one pinning a `preferred` action version first: the
- * controls the policy names for the tool.
- */
-export function coveringMandate(tool: string, params: string[], held: GuardMandate[], preferred: string[] = [], key?: string): GuardMandate | undefined {
-  let best: GuardMandate | undefined;
-  let bestRank = 0;
-  for (const h of held) {
-    const covers = mandateCoverage(h, tool, params, key);
-    const rank = covers && h.action && preferred.includes(h.action.urn) ? covers + 3 : covers;
-    if (rank > bestRank) {
-      best = h;
-      bestRank = rank;
-    }
-  }
-  return best;
+/** The first held mandate that covers a tool (`mandateCoverage`). */
+export function coveringMandate(held: GuardMandate[], key?: string): GuardMandate | undefined {
+  return held.find((h) => mandateCoverage(h, key) > 0);
 }
 
 export interface PolicyMandatesOptions {
   /**
-   * Which held mandate a call presents, for a tool the policy leaves to a person's mandate. `preferred`: the action
-   * versions the policy names for it. Default: `coveringMandate` over the call's parameters.
+   * Which held mandate a call presents, for a tool the policy leaves to a person's mandate. Default: `coveringMandate`
+   * over the call's key.
    */
-  pick?: (call: { tool: string; params: Record<string, unknown>; key?: string }, held: GuardMandate[], preferred: string[]) => GuardMandate | undefined;
+  pick?: (call: { tool: string; params: Record<string, unknown>; key?: string }, held: GuardMandate[]) => GuardMandate | undefined;
 }
 
 /** `policyMandates`' source, with what it last read. */
@@ -255,14 +200,14 @@ export interface PolicyMandates extends MandateSource {
 
 /**
  * The guard's mandate source over the connector (v0.3 §21.3): it reads `get_policy` and `get_mandate` once and keeps
- * them, and presents a held mandate only for a tool the policy leaves to a person's mandate: one under the controls
- * it names, or any covering the tool when it names none. Every other tool presents none: the policy decides it alone.
+ * them, and presents a held mandate only for a tool the policy leaves to a person's mandate, or one a held mandate
+ * lists. Every other tool presents none: the policy decides it alone.
  * A `mandate_required` refusal reads both again, and the guard presents the call once more if a mandate now fits:
  * the policy changed, or a person has just granted one. The refusal itself is the fact then, so a tool the agent
  * never declared gets a covering mandate too.
  */
 export function policyMandates(client: ViaMcpClient, agentDid: string, opts: PolicyMandatesOptions = {}): PolicyMandates {
-  const pick = opts.pick ?? ((call, held, preferred) => coveringMandate(call.tool, Object.keys(call.params).filter((k) => k !== 'tool'), held, preferred, call.key));
+  const pick = opts.pick ?? ((call, held) => coveringMandate(held, call.key));
   let state: Promise<{ policy: AgentPolicy; held: GuardMandate[] }> | undefined;
   const read = (): Promise<{ policy: AgentPolicy; held: GuardMandate[] }> => {
     const reading = Promise.all([getPolicy(client, agentDid), getMandates(client, agentDid)]).then(([policy, held]) => ({ policy, held }));
@@ -287,12 +232,11 @@ export function policyMandates(client: ViaMcpClient, agentDid: string, opts: Pol
       const delegated = entries.find((t) => t.access === 'mandate');
       // A held v0.4 mandate that lists the tool is presented at once: one presented for a tool the
       // policy settles itself is never loaded (v0.4 §15.4), and waiting for the refusal would cost a round trip.
-      const listed = call.key !== undefined && held.some((h) => (h.mandate as { specVersion?: string }).specVersion === '0.4' && mandateCoverage(h, call.tool, [], call.key) > 0);
+      const listed = held.some((h) => mandateCoverage(h, call.key) > 0);
       if (!delegated && !retry && !listed) return undefined;
-      const preferred = [...(retry?.under ?? []).map((u) => u.id), ...(delegated?.mandateControls ?? []).map((c) => c.id)];
       const candidates = retry?.refused ? held.filter((h) => h.mandate.id !== retry.refused) : held;
-      const h = pick(call, candidates, preferred);
-      return h && { mandate: h.mandate, compiled: h.compiled };
+      const h = pick(call, candidates);
+      return h && { mandate: h.mandate };
     },
   };
 }

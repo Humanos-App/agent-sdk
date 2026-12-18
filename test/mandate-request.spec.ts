@@ -3,9 +3,7 @@ import type { ViaMcpClient, ViaToolResult } from '../src/mcp/client.js';
 import { McpVerifierError } from '../src/mcp/guard-verifier.js';
 import { buildRule, toolDefinitionDigest } from '../src/sdk.js';
 import {
-  AUTHORIZATION_DEFAULT_MS,
   WAIT_DEFAULT_MS,
-  getAction,
   mandateStatus,
   requestMandate,
   toolLimits,
@@ -34,7 +32,7 @@ function connector(answers: Record<string, (args: Record<string, unknown>) => Vi
   return { client, calls };
 }
 
-const status = (phase: MandateStatus['phase']): MandateStatus => ({ mandateId: MANDATE, kind: 'guardrail', status: 'x', phase, boundAgentDids: [AGENT] });
+const status = (phase: MandateStatus['phase']): MandateStatus => ({ mandateId: MANDATE, kind: 'limits', status: 'x', phase, boundAgentDids: [AGENT] });
 
 /** `mandate_status` answering the phases in order, the last one from then on. */
 const phases = (...list: MandateStatus['phase'][]) => {
@@ -42,39 +40,7 @@ const phases = (...list: MandateStatus['phase'][]) => {
   return () => json(status(list[Math.min(i++, list.length - 1)]!));
 };
 
-describe('getAction, requestMandate, mandateStatus: the connector calls, typed', () => {
-  it('reads a control by its id', async () => {
-    const view = { id: 'urn:via:action:a:v1', name: 'Credit', version: 1, tools: [], userParams: { limit: { type: 'number', required: true } }, constants: [], rules: [] };
-    const { client, calls } = connector({ get_action: () => json(view) });
-    expect(await getAction(client, 'urn:via:action:a:v1')).toEqual(view);
-    expect(calls[0]).toEqual({ name: 'get_action', args: { actionId: 'urn:via:action:a:v1' } });
-  });
-
-  it('requests a guardrail under a control with the limits filled in, adding no default bound', async () => {
-    const { client, calls } = connector({ request_mandate: () => json({ mandateId: MANDATE }) });
-    await requestMandate(client, AGENT, { kind: 'guardrail', actionId: 'urn:via:action:a:v1', userParams: { limit: 50 }, contact: 'ana@h.test' });
-    expect(calls[0]!.args).toEqual({ kind: 'guardrail', did: AGENT, grantor: { contact: 'ana@h.test' }, actionId: 'urn:via:action:a:v1', userParams: { limit: 50 } });
-  });
-
-  it('requests an authorization for one call, ending in an hour, unless told otherwise', async () => {
-    const now = new Date('2026-10-28T12:00:00.000Z');
-    const { client, calls } = connector({ request_mandate: () => json({ mandateId: MANDATE }) });
-
-    await requestMandate(client, AGENT, { kind: 'authorization', name: 'Refund A-1', terms: 'Refund order A-1, €40', contact: 'ana@h.test' }, () => now);
-    await requestMandate(client, AGENT, { kind: 'authorization', name: 'Refunds', terms: 'Refund orders today', contact: 'ana@h.test', maxExecutions: 5, validUntil: '2026-10-29T00:00:00.000Z' });
-
-    expect(calls[0]!.args).toEqual({
-      kind: 'authorization',
-      did: AGENT,
-      grantor: { contact: 'ana@h.test' },
-      name: 'Refund A-1',
-      terms: 'Refund order A-1, €40',
-      validUntil: new Date(now.getTime() + AUTHORIZATION_DEFAULT_MS).toISOString(),
-      maxExecutions: 1,
-    });
-    expect(calls[1]!.args).toMatchObject({ maxExecutions: 5, validUntil: '2026-10-29T00:00:00.000Z' });
-  });
-
+describe('requestMandate, mandateStatus: the connector calls, typed', () => {
   // v0.4 §15.2 — the arguments the platform's `request_mandate` takes for kind `limits`: its own spec
   // (apps/mcp `mcp.controller.spec.ts`, "as the agent SDK sends it") feeds it this same shape.
   it('requests a mandate of limits per tool: each tool by key with its hash and one rule per limit, the words and the number of calls', async () => {
@@ -130,9 +96,9 @@ describe('getAction, requestMandate, mandateStatus: the connector calls, typed',
     expect(await mandateStatus(ok.client, MANDATE)).toMatchObject({ phase: 'ACTIVE' });
     expect(ok.calls[0]).toEqual({ name: 'mandate_status', args: { mandateId: MANDATE } });
 
-    const refused = connector({ request_mandate: () => ({ text: "mandate request refused: User param 'limit' is required", isError: true }) });
+    const refused = connector({ request_mandate: () => ({ text: 'mandate request refused: tool_not_covered', isError: true }) });
     await expect(
-      requestMandate(refused.client, AGENT, { kind: 'guardrail', actionId: 'urn:via:action:a:v1', userParams: {}, contact: 'ana@h.test' }),
+      requestMandate(refused.client, AGENT, { kind: 'limits', description: 'Refund order 1182', maxExecutions: 1, tools: toolLimits({ key: 'stripe/create_refund' }) }),
     ).rejects.toThrow(McpVerifierError);
   });
 });

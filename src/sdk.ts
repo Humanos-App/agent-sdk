@@ -22,7 +22,7 @@ export { buildPoP, actionHash, policyActionHash, decodePoP, verifyPoPSignature }
 export { limitsActionHash, toolDefinitionDigest, nameOnlyDigest, buildRule, ruleExpression, toolKey, serverKey } from '@humanos-ai/via-sdk';
 export type { ToolDefinition, LimitCondition, LimitRule, LimitEvaluation, LimitsAuthority, MandateLimits, MandateTool, RequestedRule, Review, ReviewVerdict, CallLayerContext } from '@humanos-ai/via-sdk';
 // §2.1 — the params an outcome report's PoP binds; the verifier rebuilds them with the same function.
-export { outcomeParams, limitsOutcomeParams } from '@humanos-ai/via-sdk';
+export { limitsOutcomeParams } from '@humanos-ai/via-sdk';
 export type { AgentOutcomeKind } from '@humanos-ai/via-sdk';
 export { buildRegistrationProof } from '@humanos-ai/via-sdk';
 export type { PopPayload } from '@humanos-ai/via-sdk';
@@ -44,10 +44,6 @@ export { mintNitroCa, buildCoseAttestation } from '@humanos-ai/via-sdk/agent/sim
 export type { EventType } from '@humanos-ai/via-sdk';
 export type { ViaMandateCredential, ViaEvent } from '@humanos-ai/via-sdk';
 export type { ChainAudit } from '@humanos-ai/via-sdk';
-export type { RuleEvaluation } from '@humanos-ai/via-sdk';
-export { evaluateRules, validateCelExpression } from '@humanos-ai/via-sdk';
-export { unwrapUserParamValues } from '@humanos-ai/via-sdk';
-export type { ActionRule } from '@humanos-ai/via-sdk';
 export type {
   ViaActorRecord,
   ViaActorSubject,

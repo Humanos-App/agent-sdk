@@ -67,27 +67,27 @@ describe('Cloudflare Agents (an Agent in workerd, through the AI SDK adapter)', 
     const { scene, out, results } = await play({ lookup_order: 'allow' }, [{ calls: [LOOKUP] }]);
     expect(out.runtime).toBe('Cloudflare-Workers');
     expect(out.ran).toEqual(['lookup_order']);
-    expect(scene.decisions).toMatchObject([{ tool: 'lookup_order', decision: 'allow' }]);
-    expect(scene.outcomes).toEqual([{ decisionEventId: scene.decisions[0]!.eventId, outcome: 'completed' }]);
+    expect(scene.decisions).toMatchObject([{ tool: 'support-desk/lookup_order', decision: 'allow' }]);
+    expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'completed' }]);
     expect(results[0]!.text).toContain('A-1');
   });
 
   it('deny: the tool never runs, and the model is told why', async () => {
     const { scene, out, results } = await play({ issue_refund: 'deny' }, [{ calls: [REFUND] }]);
     expect(out.ran).toEqual([]);
-    expect(scene.decisions).toMatchObject([{ tool: 'issue_refund', decision: 'deny', reason: 'policy_denied' }]);
+    expect(scene.decisions).toMatchObject([{ tool: 'support-desk/issue_refund', decision: 'deny', reason: 'policy_denied' }]);
     expect(results[0]!.text).toContain('policy_denied');
   });
 
   it('a tool error is reported as failed', async () => {
     const { scene } = await play({ lookup_order: 'allow' }, [{ calls: [LOOKUP] }], { failing: ['lookup_order'] });
-    expect(scene.outcomes).toEqual([{ decisionEventId: scene.decisions[0]!.eventId, outcome: 'failed', error: 'order store down' }]);
+    expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'failed', error: 'order store down' }]);
   });
 
   it('Delegate: refused mandate_required while no mandate covers it', async () => {
     const { scene, out } = await play({ issue_refund: 'mandate' }, [{ calls: [REFUND] }]);
     expect(out.ran).toEqual([]);
-    expect(scene.decisions).toMatchObject([{ tool: 'issue_refund', decision: 'deny', reason: 'mandate_required' }]);
+    expect(scene.decisions).toMatchObject([{ tool: 'support-desk/issue_refund', decision: 'deny', reason: 'mandate_required' }]);
   });
 
   it('Humanos unreachable: the tool never runs', async () => {

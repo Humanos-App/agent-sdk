@@ -7,13 +7,16 @@
  * (elicitation) through `sendRequest`, then `run(server)`.
  */
 import { createInterface } from 'node:readline';
-import type { JsonRpcMessage, ViaMcpServer } from './server.js';
+import type { JsonRpcMessage } from './server.js';
+
+/** What the transport pumps messages through. */
+type RpcHandler = { handleRpc(msg: JsonRpcMessage): Promise<JsonRpcMessage | null> };
 
 export interface StdioTransport {
   /** Server→client JSON-RPC request; resolves on the client's matching response. */
   sendRequest: (method: string, params: Record<string, unknown>) => Promise<unknown>;
   /** Start pumping stdin→handleRpc→stdout. Exits the process when drained after stdin closes. */
-  run(server: Pick<ViaMcpServer, 'handleRpc'>): void;
+  run(server: RpcHandler): void;
 }
 
 export function createStdioTransport(): StdioTransport {
@@ -28,7 +31,7 @@ export function createStdioTransport(): StdioTransport {
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
 
-  const run = (server: Pick<ViaMcpServer, 'handleRpc'>): void => {
+  const run = (server: RpcHandler): void => {
     let inflight = 0;
     let closed = false;
     const exitIfDrained = (): void => { if (closed && inflight === 0 && outbound.size === 0) process.exit(0); };

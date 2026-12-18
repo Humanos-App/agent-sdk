@@ -19,7 +19,7 @@ describe('langchain — an MCP tool is checked by its own name, whatever prefix 
     ]);
     await tools[0]!.invoke({ order_id: 'A-1' });
     await expect(tools[1]!.invoke({ order_id: 'A-1' })).rejects.toThrow(/policy_denied/);
-    expect(scene.decisions.map((d) => [d.tool, d.decision])).toEqual([['lookup_order', 'allow'], ['issue_refund', 'deny']]);
+    expect(scene.decisions.map((d) => [d.tool, d.decision])).toEqual([['orders/lookup_order', 'allow'], ['orders/issue_refund', 'deny']]);
     await scene.close();
   });
 });

@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { softwareKey } from '../src/key-provider.js';
-import { evaluateRules, unwrapUserParamValues } from '../src/sdk.js';
+import { toolKey } from '../src/sdk.js';
 import type { ViaMcpClient } from '../src/mcp/client.js';
 import { AGENT_RECORD_HEADER, AGENT_RECORD_META_KEY, CALL_PROOF_HEADER, CALL_PROOF_META_KEY } from '@humanos-ai/via-sdk';
 import { callProofExtra, declaredParams, pickMandate, startViaMcpProxy, type ViaMcpProxyConfig } from '../src/mcp/proxy.js';
@@ -47,32 +47,25 @@ const GMAIL: UpstreamTool[] = [
   { name: 'search', inputSchema: obj({ q: { type: 'string' } }) },
 ];
 
-// ── a stand-in Humanos: decides on the organization's policy first, holds mandates, evaluates rules with the SDK's evaluator ──
-const wrap = (v: Record<string, unknown>) => Object.fromEntries(Object.entries(v).map(([k, value]) => [k, { description: k, value }]));
-const SLACK_MANDATE = {
-  mandate: { id: 'urn:via:credential:slack', credentialSubject: { mandate: { userParams: wrap({ allowed_tools: ['slack_send_message', 'slack_search_users', 'slack_delete_message'], allowed_channels: ['C-OK'] }) } } },
-  action: { urn: 'urn:via:action:slack', content: {
-    executionParams: { tool: {}, channel_id: {}, message: {}, query: {}, message_ts: {} },
-    rules: [
-      { name: 'allowed_tools', expression: 'executionParams.tool in userParams.allowed_tools' },
-      { name: 'allowed_channels', expression: '!has(executionParams.channel_id) || executionParams.channel_id in userParams.allowed_channels' },
-    ],
-  } },
-};
-const GMAIL_MANDATE = {
-  mandate: { id: 'urn:via:credential:gmail', credentialSubject: { mandate: { userParams: wrap({ allowed_recipients: ['ana@h.test'] }) } } },
-  action: { urn: 'urn:via:action:gmail', content: {
-    executionParams: { tool: {}, to: {}, subject: {}, body: {} },
-    rules: [{ name: 'allowed_recipients', expression: '!has(executionParams.to) || executionParams.to.all(v, v in userParams.allowed_recipients)' }],
-  } },
-};
+// ── a stand-in Humanos: decides on the organization's policy first, holds mandates, and checks each one's limits ──
+/** A held v0.4 mandate (§15.2): the tools it lists by key, and a stand-in for its limits (not sent over the wire). */
+type StandinMandate = { mandate: { id: string; specVersion: '0.4'; credentialSubject: { mandate: { tools: Record<string, unknown> } } }; allows: (params: Record<string, unknown>) => boolean };
+const standinMandate = (id: string, keys: string[], allows: StandinMandate['allows']): StandinMandate => ({
+  mandate: { id, specVersion: '0.4', credentialSubject: { mandate: { tools: Object.fromEntries(keys.map((k) => [k, { digest: 'sha256-x', rules: [] }])) } } },
+  allows,
+});
+const SLACK_MANDATE = standinMandate(
+  'urn:via:credential:slack',
+  ['slack/slack_send_message', 'slack/slack_search_users', 'slack/slack_delete_message'],
+  (p) => p.channel_id === undefined || p.channel_id === 'C-OK',
+);
+const GMAIL_MANDATE = standinMandate('urn:via:credential:gmail', ['gmail/send_message'], (p) => !Array.isArray(p.to) || p.to.every((v) => v === 'ana@h.test'));
 
-/** v0.3 §21.3 — the organization's policy, per tool: allowed, refused, or left to a person's mandate (under an action). */
-type StandinPolicy = Record<string, 'allow' | 'deny' | 'mandate' | { under: string }>;
+/** The organization's policy, per tool: allowed, refused, or left to a person's mandate. */
+type StandinPolicy = Record<string, 'allow' | 'deny' | 'mandate'>;
 const POLICY_URN = 'urn:via:policy:p1';
 /** The tools the mandates above are for are left to them; every other tool gets the default. */
 const DELEGATED: StandinPolicy = { slack_send_message: 'mandate', slack_search_users: 'mandate', slack_delete_message: 'mandate', send_message: 'mandate' };
-type StandinMandate = { mandate: { id: string; credentialSubject: { mandate: { userParams: unknown } } }; action: { urn: string; content: unknown } | null };
 
 function humanos(held: StandinMandate[] = [SLACK_MANDATE, GMAIL_MANDATE], policy: StandinPolicy = DELEGATED, byDefault: 'allow' | 'deny' = 'deny') {
   const declared: Record<string, unknown>[] = [];
@@ -82,29 +75,29 @@ function humanos(held: StandinMandate[] = [SLACK_MANDATE, GMAIL_MANDATE], policy
   const reads = { get_policy: 0, get_mandate: 0 };
   let n = 0;
   const answer = (v: unknown) => ({ text: JSON.stringify(v), isError: false });
-  // v0.3 §16.16: like the platform, an allow for a call that names its receiver carries a call proof.
+  // Like the platform, an allow for a call that names its receiver carries a call proof.
   const decide = (args: Record<string, unknown>) => {
     const d = decided(args);
     return d.decision === 'allow' && args.audience
       ? { ...d, callProof: { decision: `decision-for-${String(args.audience)}`, record: `record-for-${String(args.audience)}` } }
       : d;
   };
+  // v0.4 §15.3 — the call names its tool by its key (`server/name`); the policy here is written by the tool's name.
   const decided = (args: Record<string, unknown>): Record<string, unknown> => {
-    const set = policy[String(args.tool)];
+    const key = String(args.tool);
+    const set = policy[key.slice(key.lastIndexOf('/') + 1)];
     const effect = set ?? byDefault;
-    const lane = { evaluations: [], enforcement: 'policy', ...(set ? {} : { unset: true }) };
-    if (effect === 'allow') return { decision: 'allow', ...lane, ...(set ? {} : { enforcement: 'none' }), decisionEventId: `urn:via:event:p-${verified.length}` };
+    const lane = { evaluations: [], ...(set ? {} : { unset: true }) };
+    if (effect === 'allow') return { decision: 'allow', ...lane, decisionEvent: `urn:via:event:p-${verified.length}` };
     if (effect === 'deny') return { decision: 'deny', reason: 'policy_denied', ...lane };
-    const under = typeof effect === 'object' ? { under: [{ id: effect.under }] } : {};
     const h = held.find((x) => x.mandate.id === args.mandate);
-    if (!h || (typeof effect === 'object' && h.action?.urn !== effect.under)) return { decision: 'deny', reason: 'mandate_required', ...lane, ...under };
-    const rules = ((h.action?.content ?? {}) as { rules?: never }).rules ?? [];
-    const r = evaluateRules(rules, { userParams: unwrapUserParamValues(h.mandate.credentialSubject.mandate.userParams as never), executionParams: args.params } as never);
-    return { ...r, ...(r.decision === 'deny' ? { reason: 'rule_failed' } : {}), enforcement: 'rules', decisionEventId: `urn:via:event:d-${verified.length}` };
+    if (!h || !(key in h.mandate.credentialSubject.mandate.tools)) return { decision: 'deny', reason: 'mandate_required', ...lane, tool: key, consent: 'person' };
+    if (!h.allows(args.params as Record<string, unknown>)) return { decision: 'deny', reason: 'rule_failed', evaluations: [] };
+    return { decision: 'allow', evaluations: [], decisionEvent: `urn:via:event:d-${verified.length}` };
   };
   const access = (tool: string) => {
     const e = policy[tool];
-    return e === undefined ? 'not_set' : e === 'allow' || e === 'deny' ? e : 'mandate';
+    return e === undefined ? 'not_set' : e;
   };
   const client: ViaMcpClient = {
     initialize: async () => ({ serverInfo: { name: 'humanos', version: '0' }, protocolVersion: '2025-06-18' }),
@@ -117,24 +110,24 @@ function humanos(held: StandinMandate[] = [SLACK_MANDATE, GMAIL_MANDATE], policy
       }
       if (name === 'get_mandate') {
         reads.get_mandate++;
-        return answer(held);
+        return answer(held.map((h) => ({ mandate: h.mandate })));
       }
       if (name === 'get_policy') {
         reads.get_policy++;
-        const names = [...new Set(declared.flatMap((d) => (d.tools as { name: string }[]).map((t) => t.name)))];
-        // A Delegate tool's request, as the connector words it: under the control the policy names, else one call's authorization.
-        const request = (tool: string) => {
-          const e = policy[tool];
-          return typeof e === 'object' ? { kind: 'guardrail', actionIds: [e.under] } : e === 'mandate' ? { kind: 'authorization', maxExecutions: 1 } : undefined;
-        };
+        const tools = declared.flatMap((d) => (d.tools as { name: string; service: string }[]).map((t) => ({ tool: t.name, key: toolKey(t.service, t.name)! })));
+        // A Delegate tool's request, as the connector words it: a mandate that lists the tool, from the person served.
+        const request = (tool: string, key: string) => (policy[tool] === 'mandate' ? { kind: 'limits', tool: key, consent: 'person' } : undefined);
         return answer({
           agent: args.agentDid,
           policy: { id: POLICY_URN, version: 1, default: byDefault },
-          tools: names.map((tool) => ({ tool, access: access(tool), meaning: '', ...(request(tool) ? { request: request(tool) } : {}) })),
+          tools: tools.map(({ tool, key }) => ({ tool, key, access: access(tool), ...(request(tool, key) ? { request: request(tool, key) } : {}) })),
         });
       }
       // Every organization has a policy (v0 at the least): every challenge names it.
-      if (name === 'challenge') return answer({ nonce: `n-${++n}`, aud: 'did:web:org', ttl: 60, iat: Math.floor(Date.now() / 1000), policy: POLICY_URN, specVersion: '0.3' });
+      if (name === 'challenge') {
+        const iat = Math.floor(Date.now() / 1000);
+        return answer({ nonce: `n-${++n}`, aud: 'did:web:org', iat, exp: iat + 60, policy: POLICY_URN });
+      }
       if (name === 'report_outcome') { reported.push(args); return answer({ recorded: { id: `urn:via:event:o-${reported.length}` } }); }
       if (name === 'verify') {
         verified.push(args);
@@ -196,7 +189,7 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
     const { call, slack, h } = await setup();
     expect(await call('slack_send_message', { channel_id: 'C-OK', message: 'hi' })).toEqual({ text: 'Slack.slack_send_message ok', isError: false });
     expect(slack.journal).toEqual([{ tool: 'slack_send_message', args: { channel_id: 'C-OK', message: 'hi' } }]);
-    expect(h.verified[0]).toMatchObject({ mandate: 'urn:via:credential:slack', tool: 'slack_send_message' });
+    expect(h.verified[0]).toMatchObject({ mandate: 'urn:via:credential:slack', tool: 'slack/slack_send_message' });
     expect(h.reported[0]).toMatchObject({ outcome: 'completed' });
   });
 
@@ -225,13 +218,6 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
     expect(gmail.journal).toHaveLength(1);
   });
 
-  it('presents a mandate only for a tool the policy leaves to one: an allowed tool binds the policy, though a mandate covers it', async () => {
-    const { call, h } = await setup({ policy: { slack_search_users: 'allow' } });
-    expect((await call('slack_search_users', { query: 'ana' })).isError).toBe(false);
-    expect(h.verified[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy' });
-    expect(h.verified[0]).not.toHaveProperty('mandate');
-  });
-
   it('reads the policy and the mandates once at start, and again on a mandate_required: a mandate a person has just granted is presented', async () => {
     const { call, slack, h } = await setup({ held: [GMAIL_MANDATE] });
     expect(h.reads).toEqual({ get_policy: 1, get_mandate: 1 });
@@ -242,19 +228,12 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
     expect(slack.journal).toHaveLength(1);
   });
 
-  it('a mandate the policy refuses as not under its action is not presented again; one under it is', async () => {
-    const GMAIL_2 = { ...GMAIL_MANDATE, mandate: { ...GMAIL_MANDATE.mandate, id: 'urn:via:credential:gmail-2' }, action: { ...GMAIL_MANDATE.action, urn: 'urn:via:action:gmail-2' } };
-    const { call, h } = await setup({ held: [GMAIL_MANDATE, GMAIL_2], policy: { send_message: { under: 'urn:via:action:gmail-2' } } });
-    expect((await call('send_message', { to: ['ana@h.test'], subject: 's', body: 'b' })).isError).toBe(false);
-    expect(h.verified.map((v) => v.mandate)).toEqual(['urn:via:credential:gmail', 'urn:via:credential:gmail-2']);
-  });
-
   it('decorateCall: what it returns rides the call as _meta — it is given the decision, and runs only for a call that will be sent', async () => {
     const seen: string[] = [];
     const { call, slack } = await setup({
       decorateCall: ({ tool, mandateId, outcome }) => {
         seen.push(tool.upstreamName);
-        return { meta: { 'test.example/decision': { id: outcome.decisionEventId, decision: outcome.decision, mandateId } } };
+        return { meta: { 'test.example/decision': { id: outcome.decisionEvent, decision: outcome.decision, mandateId } } };
       },
     });
     await call('slack_send_message', { channel_id: 'C-OK', message: 'hi' });
@@ -272,7 +251,7 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
     expect(slack.metas).toEqual([undefined]);
   });
 
-  it("names a remote server's https origin as the receiver, and carries the allow's call proof in _meta (v0.3 §16.16)", async () => {
+  it("names a remote server's https origin as the receiver, and carries the allow's call proof in _meta", async () => {
     const origin = 'https://mcp.slack.example';
     const { call, slack, h } = await setup({ origin });
     await call('slack_send_message', { channel_id: 'C-OK', message: 'hi' });
@@ -327,12 +306,12 @@ async function live() {
 }
 const pin: UpstreamTool = { name: 'slack_pin', inputSchema: obj({ message_ts: { type: 'string' } }) };
 
-describe('a call the policy decides alone (v0.3 §21.3)', () => {
+describe('a call the policy decides alone', () => {
   it('allowed, it reaches the server, and its outcome is reported against the policy', async () => {
     const { call, slack, h } = await setup({ policy: { slack_create_canvas: 'allow' } });
     expect(await call('slack_create_canvas', { title: 'Q4' })).toEqual({ text: 'Slack.slack_create_canvas ok', isError: false });
     expect(slack.journal).toEqual([{ tool: 'slack_create_canvas', args: { title: 'Q4' } }]);
-    expect(h.verified[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy', tool: 'slack_create_canvas' });
+    expect(h.verified[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy', tool: 'slack/slack_create_canvas' });
     expect(h.verified[0]).not.toHaveProperty('mandate');
     expect(h.reported[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy', outcome: 'completed', decisionEvent: 'urn:via:event:p-1' });
   });
@@ -347,14 +326,9 @@ describe('a call the policy decides alone (v0.3 §21.3)', () => {
     ['the policy refuses it', { slack_create_canvas: 'deny' } as StandinPolicy, /Blocked by VIA: the organization’s policy does not allow it/],
     ['its default refuses it', {} as StandinPolicy, /Blocked by VIA: the organization’s policy does not allow it/],
     [
-      'the policy leaves it to a person with no control, and no mandate covers it',
+      'the policy leaves it to a person, and no mandate covers it',
       { slack_create_canvas: 'mandate' } as StandinPolicy,
-      /No mandate covers slack_create_canvas \(Slack\).*ask the person to authorize this one call/,
-    ],
-    [
-      'the policy needs a mandate under a named action',
-      { slack_create_canvas: { under: 'urn:via:action:canvas' } } as StandinPolicy,
-      /needs a person's mandate under urn:via:action:canvas for it: ask the person for one/,
+      /No mandate covers slack_create_canvas \(Slack\).*Ask for a mandate that lists slack\/slack_create_canvas/,
     ],
   ])('sends nothing when %s', async (_case, policy, said) => {
     const { call, slack } = await setup({ policy });
@@ -413,32 +387,16 @@ describe('refresh: the agent says its tools changed', () => {
 
 describe('mandate selection and parameter declaration', () => {
   const tool = (name: string, props: Record<string, unknown>) => ({ exposedName: name, upstreamName: name, service: 'S', upstream: {} as never, definition: { name, inputSchema: obj(props) } });
-  const held = (id: string, userParams: Record<string, unknown>, executionParams: Record<string, unknown> | null) =>
-    ({ mandate: { id, credentialSubject: { mandate: { userParams: wrap(userParams) } } }, action: executionParams ? { urn: id, content: { executionParams, rules: [] } } : null, compiled: { actionVersion: { rules: [] } } }) as never;
+  const held = (id: string, keys: string[], specVersion = '0.4') =>
+    ({ mandate: { id, specVersion, credentialSubject: { mandate: { tools: Object.fromEntries(keys.map((k) => [k, { digest: 'sha256-x', rules: [] }])) } } } }) as never;
 
-  it('exact beats service beats a plain authorization; a person\'s allowed_tools that leaves the tool out never matches', () => {
+  // v0.4 §15.2 — a mandate lists its tools by key, and covers those alone.
+  it('presents a held mandate that lists the tool by its key, and none that lists only others', () => {
     const t = tool('post', { channel: { type: 'string' } });
-    const authz = held('authz', {}, null);
-    const service = held('service', {}, { tool: {}, channel: {} });
-    const exact = held('exact', { allowed_tools: ['post'] }, { tool: {}, channel: {} });
-    const refused = held('refused', { allowed_tools: ['read'] }, { tool: {}, channel: {} });
-    expect((pickMandate(t, [authz, service, exact, refused]) as { mandate: { id: string } }).mandate.id).toBe('exact');
-    expect((pickMandate(t, [authz, service]) as { mandate: { id: string } }).mandate.id).toBe('service');
-    expect((pickMandate(t, [authz, refused]) as { mandate: { id: string } }).mandate.id).toBe('authz');
-    expect(pickMandate(tool('noparams', {}), [service])).toBeUndefined();
-    // At the same rank, one on the control the policy names first.
-    const other = held('other', {}, { tool: {}, channel: {} });
-    expect((pickMandate(t, [service, other], ['other']) as { mandate: { id: string } }).mandate.id).toBe('other');
-  });
-
-  it("an action that lists its tools covers those exactly, and never another", () => {
-    const t = tool('post', { channel: { type: 'string' } });
-    const listed = (id: string, tools: string[]) =>
-      ({ mandate: { id, credentialSubject: { mandate: { userParams: {} } } }, action: { urn: id, content: { tools, executionParams: { tool: {}, channel: {} }, rules: [] } }, compiled: { actionVersion: { rules: [] } } }) as never;
-    const service = held('service', {}, { tool: {}, channel: {} });
-    expect((pickMandate(t, [service, listed('names-it', ['post'])]) as { mandate: { id: string } }).mandate.id).toBe('names-it');
-    // Its parameters match, but the action would refuse the tool `tool_not_covered`.
-    expect(pickMandate(t, [listed('others', ['read'])])).toBeUndefined();
+    expect((pickMandate(t, [held('others', ['s/read']), held('names-it', ['s/post'])]) as { mandate: { id: string } }).mandate.id).toBe('names-it');
+    expect(pickMandate(t, [held('others', ['s/read'])])).toBeUndefined();
+    // A mandate of another version covers nothing (v0.4 §11).
+    expect(pickMandate(t, [held('old', ['s/post'], '0.3')])).toBeUndefined();
   });
 
   it('JSON Schema flattens to the declared shape: one type word, required, a list\'s element type', () => {

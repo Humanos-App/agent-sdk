@@ -4,13 +4,10 @@
  * integrator programs against; any conforming platform (the agent2
  * mini-platform today, the real Humanos endpoints tomorrow) implements them.
  */
-import type { ActionRule, CallLayerContext, LimitEvaluation, Review, RuleEvaluation, ToolDefinition, ViaEvent } from './sdk.js';
+import type { CallLayerContext, LimitEvaluation, Review, ToolDefinition, ViaEvent } from './sdk.js';
 
-/**
- * One rule's result: v0.3's, named by its rule, or under a v0.4 policy the rule it ran (v0.4 §15.8):
- * `{ in, app?, tool?, expression, passed, reason? }`.
- */
-export type Evaluation = RuleEvaluation | LimitEvaluation;
+/** One rule's result: the rule it ran (v0.4 §15.8): `{ in, app?, tool?, expression, passed, reason? }`. */
+export type Evaluation = LimitEvaluation;
 
 /** The verifier's answer to one presented tool call: allow or deny. Nobody is asked to confirm a call (v0.3 §17.4). */
 export interface VerifyOutcome {
@@ -25,16 +22,9 @@ export interface VerifyOutcome {
   /**
    * v0.4 §15.8 — the URN of the event that recorded the decision. The platform signs it ASYNCHRONOUSLY (Humanos
    * appends chain events through an outbox worker), so at answer time only the URN exists. The guard reports the
-   * outcome against `event?.id ?? decisionEvent ?? decisionEventId`.
+   * outcome against `event?.id ?? decisionEvent`.
    */
   decisionEvent?: string;
-  /** v0.3's name for `decisionEvent`: read from a verifier that decides the v0.3 way, never written under v0.4. */
-  decisionEventId?: string;
-  /**
-   * v0.3 §20.3 — what governed the decision: `policy`, `rules`, `semantic`, or `none` when the policy's default
-   * allowed a tool it sets nothing for (observed: no rule ran).
-   */
-  enforcement?: string;
   /** v0.3 §21.3 — the organization's policy version the call was checked against. */
   policyDigest?: string;
   /** v0.3 §21.3 — no entry of the policy applied to the tool: its `default` decided. */
@@ -44,11 +34,6 @@ export interface VerifyOutcome {
    * platform's, carried unchanged on the call they cover.
    */
   callProof?: { decision: string; record: string };
-  /**
-   * v0.3 §21.3 — with `mandate_required`: the actions the organization's policy needs the mandate to be under, any one
-   * of them. Ask the person for a mandate under one.
-   */
-  under?: { id: string }[];
   /**
    * v0.4 §15.8 — under a v0.4 policy, with `mandate_required`, `grantor_not_allowed` and `one_call_required`: the tool
    * as the policy names it, and who may grant a mandate for it. An empty list: nobody may, until an owner names the
@@ -68,26 +53,6 @@ export interface VerifyOutcome {
   context?: CallLayerContext;
 }
 
-/** Aggregate exposure metering config (PRD §5.5) — declared at publish time. */
-export interface ExposurePolicy {
-  /** Commit-class tools whose value accrues against the cap. */
-  tools: string[];
-  /** The executionParam carrying the exposure amount. */
-  param: string;
-  /** The mandate userParam holding the cap; absent on the mandate ⇒ no metering. */
-  capUserParam: string;
-  windowMs: number;
-}
-
-/**
- * The slice of a platform's compiled action the GUARD consumes (advisory
- * pre-flight only — the decision always stays with the verifier). Any richer
- * platform compile output satisfies this structurally.
- */
-export interface CompiledLike {
-  actionVersion: { rules: ActionRule[] };
-}
-
 /**
  * v0.3 §16.11, §21.4 — the verifier's challenge: a single-use nonce, the DID the PoP names as `aud`, the nonce's end,
  * and the organization's policy, which the PoP binds when the call presents no mandate. A verifier with no policy
@@ -98,17 +63,9 @@ export interface ChallengeGrant {
   aud: string;
   /** v0.4 §15.11 — when the nonce ends, a NumericDate (epoch seconds). The guard sends no proof made with it after. */
   exp?: number;
-  /** v0.3's form, from a verifier that sends no `exp`: the nonce's life in seconds, from `iat`. */
-  ttl?: number;
   /** When it was issued, in epoch seconds. */
   iat: number;
   policy?: string;
-  /**
-   * Not the protocol's: a policy has no version marker (v0.4 §15.7). Only `"0.3"` is read, from a verifier that still
-   * decides calls the v0.3 way (this SDK's v0.3 test double): the call then carries the tool's name in its params
-   * and no definition digest. Absent, or anything else: the one way v0.4 writes a call.
-   */
-  specVersion?: string;
 }
 
 /**
@@ -118,29 +75,27 @@ export interface ChallengeGrant {
 export interface CallAuthority {
   /** The agent making the call, named on every call. */
   agentDid: string;
-  /** The mandate the call is made under, by its URN (v0.4 §15.8; v0.3's wire wrote it `mandateId`). */
+  /** The mandate the call is made under, by its URN (v0.4 §15.8). */
   mandate?: string;
   policy?: string;
 }
 
 export interface VerifyInput extends CallAuthority {
+  /** The tool's key (`server/name`), or its name when the guard was not given the tool. */
   tool: string;
-  /** Full executionParams INCLUDING the `tool` discriminator — must equal the PoP-hashed params. */
+  /** The tool's own inputs, with no `tool` among them — what the PoP hashes. */
   params: Record<string, unknown>;
   /** The agent's proof of possession. Absent when Humanos holds the agent's key (v0.3 §16.14): it signs for the agent. */
   pop?: string;
   /** v0.3 §16.16 — the party the call goes to, a DID or an `https` origin: an `allow` then carries the call proof. */
   audience?: string;
-  /**
-   * v0.4 §15.3 — under a v0.4 policy: the digest of the definition the call was made from, which the proof covers.
-   * `tool` is then the tool's key (`server/name`) and `params` its own inputs, with no `tool` among them.
-   */
+  /** v0.4 §15.3 — the digest of the definition the call was made from, which the proof covers. */
   toolDigest?: string;
   now?: Date;
 }
 
 export interface ReportOutcomeInput extends CallAuthority {
-  /** The URN of the event that recorded the decision (v0.4 §15.8; v0.3's wire wrote it `decisionEventId`). */
+  /** The URN of the event that recorded the decision (v0.4 §15.8). */
   decisionEvent: string;
   outcome: 'completed' | 'failed';
   error?: string;
@@ -160,23 +115,14 @@ export interface GuardVerifier {
    */
   challenge(input: { agentDid: string; mandate?: string }): ChallengeGrant | { refused: string } | Promise<ChallengeGrant | { refused: string }>;
   verify(input: VerifyInput): VerifyOutcome | Promise<VerifyOutcome>;
-  /**
-   * `"0.3"` from a verifier that still decides calls the v0.3 way, as {@link ChallengeGrant.specVersion}; nothing
-   * otherwise. Asked only when Humanos holds the agent's key, where the guard has no challenge to read it from.
-   */
-  policyVersion?(input: { agentDid: string }): string | undefined | Promise<string | undefined>;
   reportOutcome(input: ReportOutcomeInput): Promise<{ recorded: unknown } | { rejected: string }> | { recorded: unknown } | { rejected: string };
 }
 
 /**
- * What a call refused `mandate_required` needs a person to grant: a guardrail under one of `actionIds` (the control's
- * version URNs, what a mandate request takes as `actionId`), or with no control an authorization for one call.
+ * What a call refused `mandate_required` needs a person to grant (v0.4 §15.8, §15.5.3): a mandate that lists this
+ * tool, from the person served (`consent`) or one of `approvers`.
  */
-export type MandateRequestHint =
-  | { kind: 'guardrail'; actionIds: string[] }
-  | { kind: 'authorization'; maxExecutions: 1 }
-  /** v0.4 §15.8, §15.5.3 — a mandate that lists this tool, from the person served (`consent`) or one of `approvers`. */
-  | { kind: 'limits'; tool: string; consent?: 'session' | 'person'; approvers?: string[] };
+export type MandateRequestHint = { kind: 'limits'; tool: string; consent?: 'session' | 'person'; approvers?: string[] };
 
 /**
  * v0.4 §15.3 — a tool as the guard names it under a v0.4 policy: its key in the policy (`server/name`), and its
@@ -194,15 +140,4 @@ export interface McpTool {
   name: string;
   description?: string;
   inputSchema: Record<string, unknown>;
-}
-
-export interface McpToolsList {
-  serverName: string;
-  tools: McpTool[];
-}
-
-/** The platform's extraction answer — a guardrail DRAFT for the developer to complete. */
-export interface ExtractedDraft {
-  yaml: string;
-  notes?: string[];
 }

@@ -8,8 +8,7 @@ import { ViaGuard } from '../src/guard.js';
 import { softwareKey } from '../src/key-provider.js';
 import { createViaMcp, routeStdio, runChecked } from '../src/mcp/transport.js';
 import { ToolRegistry } from '../src/mcp/tool-registry.js';
-import { createTestVerifier } from '../src/testing.js';
-import { fakeConnector, withCallProof } from './harness/connector.js';
+import { fakeConnector, policyVerifier, withCallProof } from './harness/connector.js';
 
 const AGENT = 'did:web:humanos.tech:agent:a';
 const SERVICE = 'Support desk';
@@ -23,7 +22,7 @@ const textOf = (r: unknown) => (r as Text).content.map((c) => c.text ?? '').join
  */
 async function setup(options: { origin?: string } = {}) {
   const agentKey = await softwareKey();
-  const t = createTestVerifier({ rules: [], userParams: {}, agentKey, policy: { tools: { lookup_order: 'allow', issue_refund: 'deny', flaky_lookup: 'allow' } } });
+  const t = policyVerifier({ agentKey, tools: { lookup_order: 'allow', issue_refund: 'deny', flaky_lookup: 'allow' } });
   const guard = new ViaGuard({ agentKey, agentDid: AGENT, verifier: withCallProof(t.verifier) });
   const connector = fakeConnector(t.verifier, AGENT);
   const tools = new ToolRegistry(connector.client, AGENT, { settleMs: 1 });
@@ -71,8 +70,8 @@ describe('the connection wrapper — a real MCP client and server, every call th
     expect(textOf(r)).toBe('order A-1');
     expect(reached).toHaveLength(1);
     expect(reached[0]!.meta).toMatchObject({ [CALL_PROOF_META_KEY]: 'decision-token', [AGENT_RECORD_META_KEY]: 'record-token' });
-    expect(decisions).toMatchObject([{ tool: 'lookup_order', decision: 'allow' }]);
-    expect(outcomes).toEqual([{ decisionEventId: decisions[0]!.eventId, outcome: 'completed' }]);
+    expect(decisions).toMatchObject([{ tool: 'support-desk/lookup_order', decision: 'allow' }]);
+    expect(outcomes).toEqual([{ decisionEvent: decisions[0]!.decisionEvent, outcome: 'completed' }]);
   });
 
   it('a local server (no https origin) gets no call proof', async () => {
@@ -87,7 +86,7 @@ describe('the connection wrapper — a real MCP client and server, every call th
     expect(r.isError).toBe(true);
     expect(textOf(r)).toMatch(/^Blocked by VIA: .*Nothing was sent to Support desk\. Do not retry\.$/);
     expect(reached).toEqual([]);
-    expect(decisions).toMatchObject([{ tool: 'issue_refund', decision: 'deny', reason: 'policy_denied' }]);
+    expect(decisions).toMatchObject([{ tool: 'support-desk/issue_refund', decision: 'deny', reason: 'policy_denied' }]);
     expect(outcomes).toEqual([]);
   });
 
@@ -96,7 +95,7 @@ describe('the connection wrapper — a real MCP client and server, every call th
     const r = (await client.callTool({ name: 'flaky_lookup', arguments: { order_id: 'A-1' } })) as Text;
     expect(r.isError).toBe(true);
     expect(textOf(r)).toBe('order store down');
-    expect(outcomes).toEqual([{ decisionEventId: decisions[0]!.eventId, outcome: 'failed', error: 'order store down' }]);
+    expect(outcomes).toEqual([{ decisionEvent: decisions[0]!.decisionEvent, outcome: 'failed', error: 'order store down' }]);
   });
 
   it('calls in flight together are each settled against their own decision', async () => {
@@ -107,10 +106,10 @@ describe('the connection wrapper — a real MCP client and server, every call th
       client.callTool({ name: 'flaky_lookup', arguments: { order_id: 'A-3' } }),
     ]);
     expect(decisions).toHaveLength(3);
-    const byDecision = new Map(outcomes.map((o) => [o.decisionEventId, o.outcome]));
-    expect(new Set(decisions.map((d) => d.eventId))).toEqual(new Set(byDecision.keys()));
-    const flaky = decisions.findIndex((d) => d.tool === 'flaky_lookup');
-    expect(byDecision.get(decisions[flaky]!.eventId!)).toBe('failed');
+    const byDecision = new Map(outcomes.map((o) => [o.decisionEvent, o.outcome]));
+    expect(new Set(decisions.map((d) => d.decisionEvent))).toEqual(new Set(byDecision.keys()));
+    const flaky = decisions.findIndex((d) => d.tool === 'support-desk/flaky_lookup');
+    expect(byDecision.get(decisions[flaky]!.decisionEvent!)).toBe('failed');
   });
 
   it('a call a framework hook already checked (runChecked) passes through unchecked: one check per call', async () => {

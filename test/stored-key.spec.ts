@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { createRegChallengeStore, registerAgentKey, registerChallenge } from '@humanos-ai/via-sdk';
 import { ViaGuard } from '../src/guard.js';
 import { softwareKeyFromJson, storedSoftwareKey } from '../src/key-provider.js';
-import { createTestVerifier } from '../src/testing.js';
+import type { ViaMandateCredential } from '../src/sdk.js';
+import { policyVerifier } from './harness/connector.js';
 
 const file = () => join(mkdtempSync(join(tmpdir(), 'via-key-')), 'key.json');
 
@@ -37,8 +38,9 @@ describe('storedSoftwareKey — a key that survives the process', () => {
     const f = file();
     await storedSoftwareKey(f);
     const key = await storedSoftwareKey(f);
-    const t = createTestVerifier({ rules: [], userParams: {}, agentKey: key });
-    const guard = new ViaGuard({ mandate: t.mandate, agentKey: key, agentDid: 'did:web:humanos.tech:agent:x', verifier: t.verifier, compiled: t.compiled });
+    const mandate = { id: 'urn:uuid:stored-key-mandate' } as ViaMandateCredential;
+    const t = policyVerifier({ agentKey: key, tools: { ping: 'mandate' }, mandates: [mandate.id] });
+    const guard = new ViaGuard({ mandate, agentKey: key, agentDid: 'did:web:humanos.tech:agent:x', verifier: t.verifier });
     expect((await guard.call('ping', {}, () => 'pong')).decision).toBe('allow');
     expect(t.outcomes).toHaveLength(1); // the outcome report carries a proof too
   });
