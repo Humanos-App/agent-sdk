@@ -15,12 +15,12 @@ For complete, runnable agents built on it, see
 
 | | |
 |---|---|
-| **Keys** — `storedSoftwareKey`, `softwareKeyFromJson`, `softwareKey`, `deviceSelfKey`, `custodialKey`, `attestedKey`, `humanosHoldsKey` | where the agent's key lives, and the evidence Humanos grades it on (v0.3 §16). `storedSoftwareKey` keeps the key in a file across restarts, `softwareKeyFromJson` reads that file's content from a variable where no file persists; `softwareKey` lasts only as long as the process; `humanosHoldsKey` has Humanos hold it |
+| **Keys** — `storedSoftwareKey`, `softwareKeyFromJson`, `softwareKey`, `deviceSelfKey`, `custodialKey`, `attestedKey`, `humanosHoldsKey` | where the agent's key lives, and the evidence Humanos grades it on. `storedSoftwareKey` keeps the key in a file across restarts, `softwareKeyFromJson` reads that file's content from a variable where no file persists; `softwareKey` lasts only as long as the process; `humanosHoldsKey` has Humanos hold it |
 | **`via`** | the agent's Humanos from its environment: the connector, the key (`HUMANOS_AGENT_KEY` or `.humanos/agent-key.json`), the DID, the guard and the tool registry, one per process |
 | **`ViaGuard`** | the gate around every tool call: the mandate it presents, if any → challenge → proof of possession → verify → run or refuse → report the outcome. `check` and `settle` split it for a framework that runs the tool itself |
 | **`createViaMcpClient`** | the Humanos connector, authenticated with an API key and its signing secret: the organization's, or an agent key issued for one agent |
 | **`McpGuardVerifier`**, **`policyMandates`** | the connector as the guard's verifier, and the mandate each call presents, from the policy (`getPolicy`) and the mandates held (`getMandates`) |
-| **`requestMandate`**, **`waitForMandate`** | ask a person for a mandate a tool needs, under a control `getAction` describes or as a one-call authorization, and wait for their answer (`mandateStatus`) |
+| **`requestMandate`**, **`waitForMandate`** | ask a person for a mandate a tool needs, with its limits (`toolLimits`) or for one exact call, and wait for their answer (`mandateStatus`) |
 | **`startViaMcpProxy`** | a governing proxy in front of MCP servers you did not write; `refresh()` declares their new tools |
 | **`@humanos-ai/agent-sdk/mcp`**, **`via().mcp`** | the connection wrapper: an MCP client transport with every `tools/list` declared and every `tools/call` checked, the proxy inside the agent's process; `routeStdio` puts a stdio server entry behind the proxy, which `humanos proxy` runs |
 | **`registerAgent`** | register the agent's key with the organization, and optionally its tools; Humanos grades how the key is held and answers the agent's DID. With `humanosHoldsKey`, Humanos mints the key and holds it |
@@ -30,9 +30,7 @@ For complete, runnable agents built on it, see
 | **`@humanos-ai/agent-sdk/langchain`** — `langchain()` | LangChain 1.x and LangGraph: `gate()` is `createAgent` middleware that checks every tool call and declares the agent's tools; `guard(tools, service)` for a graph's own `ToolNode`; `mcp.servers` / `mcp.tools` for `MultiServerMCPClient` |
 | **`humanos`** (bin) | `init` (the framework, `.env`, registering, declaring `.mcp.json`, the interception; for Claude Agent SDK the hooks in `.claude/settings.json`, for the others the lines to add), `register`, `declare`, `status`, `restore` (every file `init` changed put back), and what hosts run: `hook claude`, `proxy` |
 | **`ToolRegistry`** | every tool a process hands its adapters, declared as one list per service, again only when a service's list changes |
-| **`startViaMcpServer`** | expose a guarded agent's tools to an MCP host |
-| **`extractFromToolsList`**, **`importActionDraft`** | turn an existing tool surface into a draft action for the organization |
-| **`@humanos-ai/agent-sdk/testing`** | `createTestVerifier`: an in-process verifier for testing an agent offline |
+| **`@humanos-ai/agent-sdk/testing`** | `createLimitsTestVerifier`: an in-process verifier for testing an agent offline |
 
 ## Install
 
@@ -84,7 +82,7 @@ try {
 ### When the agent has no safe place for a key
 
 An agent with no secure hardware, or with nowhere to keep a key file across restarts (a container that starts
-clean), can have Humanos hold its key (v0.3 §16.14). The client then runs on an **agent key**: an API key the
+clean), can have Humanos hold its key. The client then runs on an **agent key**: an API key the
 organization issues for this one agent. The organization's own API key cannot do this, and is refused
 `custodial_needs_agent_key`.
 
@@ -112,15 +110,14 @@ const guard = new ViaGuard({ agentDid: did, verifier: new McpGuardVerifier(clien
 
 ### How a call is decided
 
-The organization's policy decides first (v0.3 §21.3): a tool it allows runs, one it refuses is `policy_denied`, one
-under a control's rules runs within them, and one it leaves to a person's mandate needs one. A tool it sets nothing
-for gets its default, allowed or not. `agentDid` names the agent on every call.
+The organization's policy decides first: a tool it allows runs within the limits it sets, one it refuses is
+`tool_denied`, and one it leaves to a person's mandate needs one (`mandate_required`). A tool it sets nothing for gets
+its default. `agentDid` names the agent on every call.
 
 `policyMandates` reads `get_policy` and `get_mandate` once, and presents a held mandate only for a tool the policy
-leaves to one: one on the control the policy names first, else any covering the tool, a plain authorization
-included. Every other call binds the policy alone. A `mandate_required` deny reads both again, and the guard
-presents the call once more when a mandate now fits: a person has just granted one, or the policy changed. Nobody
-is asked to confirm a call: one a policy or a mandate puts behind a step-up is refused `stepup_required`.
+leaves to one, or one a held mandate lists by its key; a mandate not marked `"0.4"` covers nothing. Every other call
+binds the policy alone. A `mandate_required` deny reads both again, and the guard presents the call once more when a
+mandate now fits: a person has just granted one, or the policy changed.
 
 ### Under a v0.4 policy: limits per tool
 
@@ -167,8 +164,6 @@ connection wrapper put it in the words the model reads:
 | `semantic_denied` | outside the approved words: a mandate whose description covers it |
 | `reviewer_unavailable` | try once more later, then stop |
 
-A v0.3 answer's `policy_denied` and `semantic_review` are still read.
-
 **Asking for a mandate.** `toolLimits(tool, limits)` writes a tool's part of a request: its key, the `digest` of its
 definition and one rule per limit. An input is written by its bare name (`amount`), a condition on a list's items
 with `[]` (`tags[]`); `in` with one value is fine to send, the issuer signs it as `==`. The operators `every_in`,
@@ -177,33 +172,30 @@ sent.
 
 ### When a tool needs a person's mandate
 
-A `mandate_required` deny says what to ask for in `ViaDeniedError.request`: a guardrail under one of `actionIds`, whose
-limits `getAction` describes, or, with no control for the tool, an authorization in plain words. Whom to ask and the
-limits' values come from your agent's own context:
+A `mandate_required` deny says what to ask for in `ViaDeniedError.request`: the tool's key and who may grant it. The
+limits' values and whom to ask come from your agent's own context:
 
 ```ts
-import { getAction, requestMandate, waitForMandate, ViaDeniedError } from '@humanos-ai/agent-sdk';
+import { requestMandate, toolLimits, waitForMandate, ViaDeniedError } from '@humanos-ai/agent-sdk';
 
 try {
   await guard.call('issue_refund', args, issueRefund);
 } catch (e) {
   if (!(e instanceof ViaDeniedError) || e.reason !== 'mandate_required' || !e.request) throw e;
-  const req =
-    e.request.kind === 'guardrail'
-      ? await requestMandate(client, did, {
-          kind: 'guardrail',
-          actionId: e.request.actionIds[0]!,
-          userParams: limitsFor(await getAction(client, e.request.actionIds[0]!)), // yours: the values the person sets
-          contact,
-        })
-      : await requestMandate(client, did, { kind: 'authorization', name: 'Refund A-1', terms: 'Refund order A-1, €40', contact });
+  const req = await requestMandate(client, did, {
+    kind: 'limits',
+    description: 'Refund order A-1, up to €40',
+    maxExecutions: 1,
+    tools: toolLimits(refundTool, [{ left: 'amount', operator: '<=', value: 40 }]), // refundTool: its key and definition
+    contact,
+  });
   show(req.consentCard.link); // the person approves on their own device
   if ((await waitForMandate(client, req)).phase === 'ACTIVE') await guard.call('issue_refund', args, issueRefund);
 }
 ```
 
-An authorization asks for one call, ending in an hour, unless `maxExecutions` and `validUntil` say otherwise: with no
-rules, it opens every tool the policy leaves to a mandate without naming a control. `waitForMandate` returns once the
+With `call: { tool, params }` in place of `tools`, the request is for that one exact call: Humanos pins every input.
+`waitForMandate` returns once the
 person decides (`ACTIVE`, `REJECTED`, `INACTIVE`), or still `PENDING` at the earlier of the consent link's expiry and
 ten minutes (`until` changes it; `signal` stops it). The call after an approval presents the new mandate on its own.
 `mandateStatus` asks once, for a builder that waits its own way.
@@ -232,7 +224,7 @@ Per call, the proxy presents a mandate only for a tool the organization's policy
 person's `allowed_tools`, or whose action's `tools`, names the tool. Every other call is decided on the policy alone.
 
 A call to a remote server reached over `https` names that server's origin as the receiver, and an `allow` then
-carries the call proof (v0.3 §16.16): the decision token and the agent's record token, both signed by Humanos. The
+carries the call proof: the decision token and the agent's record token, both signed by Humanos. The
 proxy sends them with the call, unchanged: in `_meta` (`tech.humanos/call-proof`, `tech.humanos/agent-record`) and in
 the `Humanos-Call-Proof` and `Humanos-Agent-Record` headers. The server checks them offline with the protocol SDK's
 `verifyCallProof`. A local or plain-`http` server is named no receiver and gets no proof. With `decorateCall`, what
@@ -250,20 +242,29 @@ characters.
 
 ```ts
 import { ViaGuard, softwareKey } from '@humanos-ai/agent-sdk';
-import { createTestVerifier } from '@humanos-ai/agent-sdk/testing';
+import { createLimitsTestVerifier, type LimitsPolicy, type ToolDefinition } from '@humanos-ai/agent-sdk/testing';
+import { buildRule, toolDefinitionDigest } from '@humanos-ai/via-sdk';
 
+const PAY: ToolDefinition = { name: 'pay', inputSchema: { type: 'object', properties: { amount: { type: 'number' } } } };
+const policy: LimitsPolicy = {
+  $id: 'urn:via:policy:test',
+  type: 'VIAPolicy',
+  version: 1,
+  default: 'deny',
+  tools: {
+    'shop/pay': { effect: 'allow', digest: toolDefinitionDigest(PAY), rules: [buildRule([{ left: 'amount', operator: '<=', value: 100 }], PAY.inputSchema)] },
+  },
+};
 const agentKey = await softwareKey();
-const t = createTestVerifier({
-  rules: [{ name: 'cap', expression: "executionParams.tool != 'pay' || executionParams.amount <= userParams.limit" }],
-  userParams: { limit: 100 },
-  agentKey,
-});
-const guard = new ViaGuard({ mandate: t.mandate, compiled: t.compiled, agentKey, agentDid: 'did:web:agent.test', verifier: t.verifier });
+const agentDid = 'did:web:agent.test';
+const t = createLimitsTestVerifier({ policy, definitions: { 'shop/pay': PAY }, agentKey, agentDid });
+const guard = new ViaGuard({ agentKey, agentDid, verifier: t.verifier, tools: (name) => (name === 'pay' ? { key: 'shop/pay', definition: PAY } : undefined) });
+await guard.call('pay', { amount: 50 }, pay); // runs
 await guard.call('pay', { amount: 500 }, pay); // throws ViaDeniedError: rule_failed
 ```
 
-Give it a `policy` (`{ tools: { pay: 'mandate', search: 'allow' }, default: 'deny' }`) and it decides first, as the
-connector does: the mandate decides only the tools the policy leaves to one.
+`test/readme-offline.spec.ts` runs this example. `t.grant(limits)` signs a mandate for a tool the policy leaves to
+one, and `t.decisions` and `t.outcomes` hold what the verifier decided and was told.
 
 ## Develop
 

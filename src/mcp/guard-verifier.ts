@@ -199,7 +199,7 @@ export interface PolicyMandates extends MandateSource {
 }
 
 /**
- * The guard's mandate source over the connector (v0.3 §21.3): it reads `get_policy` and `get_mandate` once and keeps
+ * The guard's mandate source over the connector: it reads `get_policy` and `get_mandate` once and keeps
  * them, and presents a held mandate only for a tool the policy leaves to a person's mandate, or one a held mandate
  * lists. Every other tool presents none: the policy decides it alone.
  * A `mandate_required` refusal reads both again, and the guard presents the call once more if a mandate now fits:

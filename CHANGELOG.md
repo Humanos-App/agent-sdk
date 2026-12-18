@@ -2,11 +2,23 @@
 
 ## Unreleased
 
+- **VIA v0.4 is the protocol's first version: v0.3 is gone.** Breaking. A mandate not marked `"0.4"` covers nothing
+  and is never presented, and a guard built around one throws; the client's handshake states `["0.4"]`. Removed:
+  - MCP extraction and the connector server: `startViaMcpServer`, `ViaMcpServer`, `ViaMcpConfig`,
+    `extractFromToolsList`, `ExtractOptions`, `ExtractedDraft`, `ExposurePolicy`, `toWireTools`, `McpTool`,
+    `McpToolProperty`, `McpToolsList`.
+  - Actions and delegation: `getAction`, `ActionView`, `ActionParam`, `importActionDraft`, `ImportActionOptions`,
+    `ImportActionResult`, `delegationParams`, `GrantorParam`.
+  - The v0.3 test verifier: `createTestVerifier`, `TEST_POLICY`, `TestAccess`, `TestDecision`, `TestOutcome`,
+    `TestRule`, `TestVerifierOptions`. `createLimitsTestVerifier` replaces it.
+  - `AUTHORIZATION_DEFAULT_MS`, `CompiledLike`; the guardrail and authorization requests (a request is
+    `kind: 'limits'`); the refusals `execution_params_invalid`, `exposure_cap_exceeded`, `required_param_missing`,
+    `stepup_required`, `semantic_review`, `tool_not_delegated` and `parent_not_active`.
 - **v0.4 names, settled before release 1 (VIA v0.4 §15.11, §15.8).** Built on the `@humanos-ai/via-sdk` v0.4 build
   of 2026-12-18. Breaking for a `GuardVerifier` of your own and for code that reads these names:
   - `VerifyInput.toolHash` is `toolDigest`; `CallAuthority.mandateId` (so `VerifyInput`, `ReportOutcomeInput` and
     `challenge`'s input) is `mandate`; `ReportOutcomeInput.decisionEventId` is `decisionEvent`.
-  - `VerifyOutcome.decisionEventId` is `decisionEvent` (v0.3's name is still read from a v0.3 answer);
+  - `VerifyOutcome.decisionEventId` is `decisionEvent`;
     `toolProven: false` is `toolUnproven: true`; `reviewed` is `review { id?, version?, verdict }`; an evaluation
     under a v0.4 policy is `{ in, app?, tool?, expression, passed, reason? }`.
   - `ChallengeGrant.exp` is the nonce's end; `ttl` is optional and read only from a verifier that sends no `exp`.
@@ -15,8 +27,7 @@
   - Re-exported from the protocol SDK: `toolDefinitionDigest`, `nameOnlyDigest` (were `toolDefinitionHash`,
     `nameOnlyHash`), `limitsOutcomeParams`, `Review`, `ReviewVerdict` (was `ReviewerPart`).
   - `createLimitsTestVerifier` records `LimitsTestDecision { decisionEvent, mandate, toolDigest }` and
-    `LimitsTestOutcome { decisionEvent }`, and its challenge carries `exp`. `createTestVerifier` (v0.3) keeps its
-    names. For one release both read `mandateId` and `decisionEventId` in a call as `mandate` and `decisionEvent`.
+    `LimitsTestOutcome { decisionEvent }`, and its challenge carries `exp`.
   - The guard's own results keep their names: `GuardCheck.mandateId`, `GuardCheck.decisionId`,
     `ViaDeniedError.mandateId`.
 - **A tool that changed is fetched again (v0.4 §15.7.2).** A call refused `tool_changed` fetches the tool's
@@ -26,7 +37,7 @@
   when the retry is refused, or where a hook was handed only a name.
 - **A refusal's next step (v0.4 §15.8).** `nextStep` and `LIMITS_REFUSALS` cover the seventeen codes a v0.4 policy
   answers; `refusalText` and the adapters' words end with the step in place of a fixed "Do not retry".
-  `ViaDeniedError.outcome` is the verifier's answer. `policy_denied` and `semantic_review` are still read.
+  `ViaDeniedError.outcome` is the verifier's answer.
 - The guard sends no proof made with a nonce past the challenge's end: it asks for a new challenge, once, and
   refuses the call `nonce_expired` itself if that one has ended too.
 - A mandate request writes an input by its bare name and refuses an operator v0.4 dropped (`every_in`, …) before
