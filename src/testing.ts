@@ -19,9 +19,11 @@ import {
   buildLimitsMandate,
   generateEd25519Key,
   limitsFromRequest,
+  limitsOutcomeParams,
   parseToolKey,
   policyDigest,
   stampMandate,
+  verifyAgentBinding,
   verifyLimitsCall,
   type BoundKey,
   type LimitsPolicy,
@@ -69,6 +71,7 @@ export interface LimitsTestDecision {
 export interface LimitsTestOutcome {
   decisionEvent: string;
   outcome: 'completed' | 'failed';
+  /** A failure's code as the agent sent it (v0.4 §15.8.1): `tool_error`, `tool_timeout` or `tool_refused`. */
   error?: string;
 }
 
@@ -160,7 +163,23 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
       };
     },
     reportOutcome: async (input) => {
-      const { decisionEvent, outcome, error } = input;
+      const { decisionEvent, outcome, error, pop, mandate, policy } = input;
+      if (!pop) throw new Error(NO_POP);
+      // §15.3 — a report names no tool: its proof is over `{ mandate | policy, action, params, noTool: true }`. One
+      // signed without the fourth member does not match, and is refused.
+      const proof = await verifyAgentBinding(
+        {
+          authorizedAgents: [bound],
+          pop,
+          verifier: VERIFIER,
+          ...(mandate ? { mandateId: mandate } : { policy }),
+          action: 'report_outcome',
+          params: limitsOutcomeParams(decisionEvent, outcome, error),
+          noTool: true,
+        },
+        { validateNonce: (nonce) => (nonces.delete(nonce) ? 'ok' : 'nonce_invalid') },
+      );
+      if (!proof.ok) return { rejected: proof.reason ?? 'pop_invalid' };
       if (!decisions.some((d) => d.decisionEvent === decisionEvent)) return { rejected: 'decision_not_found' };
       outcomes.push({ decisionEvent, outcome, ...(error ? { error } : {}) });
       return { recorded: {} };

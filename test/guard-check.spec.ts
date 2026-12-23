@@ -25,11 +25,11 @@ describe('ViaGuard.check and settle — a call decided in one hook and reported 
     expect(outcomes).toEqual([{ decisionEvent: checked.decisionId, outcome: 'completed' }]);
   });
 
-  it('a tool error is settled as failed, with its message', async () => {
+  it('a tool error is settled as failed, as its code and never its message', async () => {
     const { guard, outcomes } = await setup({ lookup_order: 'allow' });
     const checked = await guard.check('lookup_order', { order_id: 'A-1' });
     await guard.settle(checked, { error: new Error('order store down') });
-    expect(outcomes).toEqual([{ decisionEvent: checked.decisionId, outcome: 'failed', error: 'order store down' }]);
+    expect(outcomes).toEqual([{ decisionEvent: checked.decisionId, outcome: 'failed', error: 'tool_error' }]);
   });
 
   it('deny: proceed is false, the reason is given, and nothing is reported', async () => {

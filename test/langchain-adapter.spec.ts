@@ -36,7 +36,7 @@ describe('langchain guard — a tool that answers with an error ToolMessage fail
     const [guarded] = humanos.guard([failing], 'Support desk');
     const out = await guarded!.invoke({ name: 'lookup_order', args: { order_id: 'A-1' }, id: 'call_1', type: 'tool_call' });
     expect(ToolMessage.isInstance(out) && out.status).toBe('error');
-    expect(scene.outcomes).toEqual([expect.objectContaining({ outcome: 'failed', error: 'order store down' })]);
+    expect(scene.outcomes).toEqual([expect.objectContaining({ outcome: 'failed', error: 'tool_error' })]);
     await scene.close();
   });
 });

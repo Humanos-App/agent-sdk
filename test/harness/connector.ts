@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ViaAgentKey } from '../../src/key-provider.js';
 import { signRequest, type ViaMcpClient } from '../../src/mcp/client.js';
-import { actionHash, decodePoP, jwkThumbprint, limitsActionHash, limitsOutcomeParams, policyActionHash, verifyPoPSignature } from '../../src/sdk.js';
+import { decodePoP, jwkThumbprint, limitsActionHash, limitsOutcomeActionHash, limitsOutcomeParams, verifyPoPSignature } from '../../src/sdk.js';
 import type { CallAuthority, GuardVerifier, VerifyOutcome } from '../../src/types.js';
 
 /** A tool's access in the test policy: allowed, not allowed, or left to a person's mandate. */
@@ -51,7 +51,8 @@ export interface PolicyVerifierOptions {
 
 /**
  * A verifier deciding on a policy of tool accesses alone, the way a v0.4 call is written (v0.4 §15.3): the proof over
- * `{ mandate | policy, tool, params, toolDigest }`, an outcome report's over `{ decisionEvent, outcome, error? }`.
+ * `{ mandate | policy, tool, params, toolDigest }`, an outcome report's over `{ mandate | policy, action, params,
+ * noTool: true }` with params `{ decisionEvent, outcome, error? }`.
  * It checks no definition and no limit: `createLimitsTestVerifier` runs the protocol's own decision.
  */
 export function policyVerifier(opts: PolicyVerifierOptions = {}): { verifier: GuardVerifier; decisions: TestDecision[]; outcomes: TestOutcome[] } {
@@ -105,7 +106,7 @@ export function policyVerifier(opts: PolicyVerifierOptions = {}): { verifier: Gu
       const { decisionEvent, outcome, error, pop, mandate, policy, agentDid } = input;
       const authority: CallAuthority = { agentDid, ...(mandate ? { mandate } : {}), ...(policy ? { policy } : {}) };
       const params = limitsOutcomeParams(decisionEvent, outcome, error);
-      const covers = (a: CallAuthority) => (a.mandate ? actionHash(a.mandate, 'report_outcome', params) : policyActionHash(a.policy!, 'report_outcome', params));
+      const covers = (a: CallAuthority) => limitsOutcomeActionHash(a.mandate ? { mandate: a.mandate } : { policy: a.policy! }, 'report_outcome', params);
       if (!(await popOk(pop, authority, covers))) return { rejected: 'pop_invalid' };
       if (!decisions.some((d) => d.decisionEvent === decisionEvent)) return { rejected: 'decision_not_found' };
       outcomes.push({ decisionEvent, outcome, ...(error ? { error } : {}) });

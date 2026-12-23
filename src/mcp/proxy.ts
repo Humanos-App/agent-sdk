@@ -95,6 +95,8 @@ export interface ViaMcpProxy {
 }
 
 class UpstreamToolError extends Error {
+  /** v0.4 §15.8.1 — the tool answered `isError`: reported as a refusal, its text never sent. */
+  readonly reason = 'tool_refused' as const;
   constructor(readonly result: UpstreamResult) {
     super(textOf(result) || 'the upstream tool reported an error');
     this.name = 'UpstreamToolError';

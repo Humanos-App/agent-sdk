@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { blocked } from '../src/adapters/shared.js';
 import { ViaGuard, challengeEnd } from '../src/guard.js';
-import { softwareKey } from '../src/key-provider.js';
+import { buildDelegatedPoP, softwareKey } from '../src/key-provider.js';
 import { guardTool, type DeclaredTool } from '../src/mcp/declare.js';
 import { requestMandate, toolLimits } from '../src/mcp/mandate-request.js';
 import { startViaMcpProxy } from '../src/mcp/proxy.js';
@@ -18,7 +18,7 @@ import { LIMITS_REFUSALS, defaultPlainReason, nextStep, refusalText } from '../s
 import { ToolRegistry } from '../src/mcp/tool-registry.js';
 import { createViaMcp } from '../src/mcp/transport.js';
 import { inProcessUpstream } from '../src/mcp/upstream.js';
-import { decodePoP, limitsActionHash, limitsOutcomeParams, actionHash, toolDefinitionDigest } from '../src/sdk.js';
+import { decodePoP, jwkThumbprint, limitsActionHash, limitsOutcomeActionHash, limitsOutcomeParams, toolDefinitionDigest } from '../src/sdk.js';
 import { createLimitsTestVerifier, type LimitsPolicy, type ToolDefinition } from '../src/testing.js';
 import type { ChallengeGrant, GuardTool, GuardVerifier, VerifyInput, VerifyOutcome } from '../src/types.js';
 import { fakeConnector } from './harness/connector.js';
@@ -324,13 +324,31 @@ describe('what the guard sends and signs under a v0.4 policy (v0.4 §15.3, §15.
     const report = reported[0] as { mandate: string; decisionEvent: string; outcome: string; pop: string };
     expect(report).toMatchObject({ mandate: 'urn:via:credential:m1', decisionEvent: 'urn:via:event:d1', outcome: 'completed' });
     expect(report).not.toHaveProperty('decisionEventId');
-    expect(decodePoP(report.pop).payload!.action_hash).toBe(actionHash('urn:via:credential:m1', 'report_outcome', limitsOutcomeParams('urn:via:event:d1', 'completed')));
+    // §15.3 — a report names no tool: JCS({ mandate, action, params, noTool: true }).
+    expect(decodePoP(report.pop).payload!.action_hash).toBe(
+      limitsOutcomeActionHash({ mandate: 'urn:via:credential:m1' }, 'report_outcome', limitsOutcomeParams('urn:via:event:d1', 'completed')),
+    );
   });
 
   it('the test verifier reads only v0.4’s input names: v0.3’s `decisionEventId` names no decision', async () => {
     const agentKey = await softwareKey();
     const limits = createLimitsTestVerifier({ policy: policyPinning(KEY, NEW), definitions: { [KEY]: NEW }, agentKey, agentDid: AGENT });
-    expect(await limits.verifier.reportOutcome({ agentDid: AGENT, decisionEventId: 'urn:via:event:none', outcome: 'completed' } as never)).toEqual({ rejected: 'decision_not_found' });
+    const ch = (await limits.verifier.challenge({ agentDid: AGENT })) as ChallengeGrant;
+    const pop = await buildDelegatedPoP(
+      {
+        cnf: { jkt: jwkThumbprint(agentKey.publicJwk) },
+        aud: ch.aud,
+        nonce: ch.nonce,
+        iat: Math.floor(Date.now() / 1000),
+        action_hash: limitsOutcomeActionHash({ policy: ch.policy! }, 'report_outcome', limitsOutcomeParams('urn:via:event:none', 'completed')),
+      },
+      agentKey.sign,
+    );
+    // Read as the decision, `decisionEventId` would make the proof match and the answer `decision_not_found`. Unread,
+    // the report binds no decision and its proof matches nothing.
+    expect(await limits.verifier.reportOutcome({ agentDid: AGENT, policy: ch.policy, decisionEventId: 'urn:via:event:none', outcome: 'completed', pop } as never)).toEqual({
+      rejected: 'action_hash_mismatch',
+    });
   });
 });
 

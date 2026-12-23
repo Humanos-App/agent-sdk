@@ -95,7 +95,7 @@ describe('the connection wrapper — a real MCP client and server, every call th
     const r = (await client.callTool({ name: 'flaky_lookup', arguments: { order_id: 'A-1' } })) as Text;
     expect(r.isError).toBe(true);
     expect(textOf(r)).toBe('order store down');
-    expect(outcomes).toEqual([{ decisionEvent: decisions[0]!.decisionEvent, outcome: 'failed', error: 'order store down' }]);
+    expect(outcomes).toEqual([{ decisionEvent: decisions[0]!.decisionEvent, outcome: 'failed', error: 'tool_refused' }]);
   });
 
   it('calls in flight together are each settled against their own decision', async () => {

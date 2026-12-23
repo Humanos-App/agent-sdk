@@ -37,8 +37,8 @@ export { MiniPlatformClient } from './client.js';
 export type { JoinResult } from './client.js';
 
 // Two-phase outcome kinds (ACTION_COMPLETED / ACTION_FAILED).
-export { AGENT_OUTCOME_EVENTS, asEventType } from './events.js';
-export type { AgentOutcomeKind } from './events.js';
+export { AGENT_OUTCOME_EVENTS, asEventType, failureReason } from './events.js';
+export type { AgentOutcomeKind, ActionFailedReason } from './events.js';
 
 // The plain-language reasons a refusal is given in, and the JSON-RPC message the MCP pieces exchange.
 export { defaultPlainReason } from './mcp/server.js';

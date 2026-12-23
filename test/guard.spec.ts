@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ViaDeniedError, ViaGuard, type CallMandate, type MandateSource } from '../src/guard.js';
 import { softwareKey } from '../src/key-provider.js';
-import { actionHash, decodePoP, jwkThumbprint, limitsActionHash, verifyPoPSignature } from '../src/sdk.js';
+import { decodePoP, jwkThumbprint, limitsActionHash, limitsOutcomeActionHash, verifyPoPSignature } from '../src/sdk.js';
 import type { ViaMandateCredential } from '../src/sdk.js';
 import type { GuardVerifier, MandateRequestHint, ReportOutcomeInput, VerifyInput, VerifyOutcome } from '../src/types.js';
 
@@ -87,7 +87,8 @@ describe('ViaGuard — the per-call pipeline (v0.3 §16.11, §16.6)', () => {
     expect(reported).toHaveLength(1);
     expect(reported[0]).toMatchObject({ agentDid: AGENT, mandate: MANDATE.id, decisionEvent: 'urn:via:event:decision', outcome: 'completed' });
     const rp = payloadOf(reported[0]!.pop);
-    expect(rp.payload.action_hash).toBe(actionHash(MANDATE.id, 'report_outcome', { decisionEvent: 'urn:via:event:decision', outcome: 'completed' }));
+    // v0.4 §15.3 — a report names no tool: JCS({ mandate, action, params, noTool: true }).
+    expect(rp.payload.action_hash).toBe(limitsOutcomeActionHash({ mandate: MANDATE.id }, 'report_outcome', { decisionEvent: 'urn:via:event:decision', outcome: 'completed' }));
     expect(rp.payload.nonce).not.toBe(pop.payload.nonce); // never the same nonce twice
   });
 
@@ -110,7 +111,8 @@ describe('ViaGuard — the per-call pipeline (v0.3 §16.11, §16.6)', () => {
   it('a tool that throws is reported as failed and RETHROWN — the guard evidences failures, it does not swallow them', async () => {
     const { g, reported } = await guard(allow);
     await expect(g.call('book_load', { load_id: 'L-1' }, () => { throw new Error('carrier API down'); })).rejects.toThrow('carrier API down');
-    expect(reported[0]).toMatchObject({ outcome: 'failed', error: 'carrier API down' });
+    // v0.4 §15.8.1 — reported as its code; the text stays with the caller.
+    expect(reported[0]).toMatchObject({ outcome: 'failed', error: 'tool_error' });
   });
 
   it('reports against decisionEvent when the platform signs the decision asynchronously (outbox), and not at all when it has neither', async () => {
@@ -352,11 +354,11 @@ describe('ViaGuard with no agentKey — Humanos holds the key (v0.3 §16.14)', (
     expect(r.reported[0]).not.toHaveProperty('pop');
   });
 
-  it('reports a failed tool with its error, with no proof', async () => {
+  it('reports a failed tool as its code, with no proof', async () => {
     const r = custodialVerifier();
     const g = new ViaGuard({ mandate: MANDATE, agentDid: AGENT, verifier: r.verifier });
     await expect(g.call('book_load', {}, () => { throw new Error('down'); })).rejects.toThrow('down');
-    expect(r.reported[0]).toMatchObject({ outcome: 'failed', error: 'down' });
+    expect(r.reported[0]).toMatchObject({ outcome: 'failed', error: 'tool_error' });
     expect(r.reported[0]).not.toHaveProperty('pop');
   });
 

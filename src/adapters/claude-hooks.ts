@@ -11,6 +11,7 @@
  * Names: an MCP tool arrives as `mcp__<server>__<tool>` and is checked as `<tool>` under the server's service; a
  * built-in tool (`Bash`, `Write`, `Edit`, …) by its name, under `Claude Agent SDK`.
  */
+import type { ActionFailedReason } from '../events.js';
 import type { GuardCheck, RefetchTool } from '../guard.js';
 import type { Via } from '../via.js';
 import type { DeclaredTool } from '../mcp/declare.js';
@@ -96,9 +97,9 @@ export function claudeHooks(
 }
 
 /** What became of a call: `PostToolUseFailure`'s error, or an MCP result the tool marked as an error. */
-function failureOf(input: ClaudeHookInput): { error?: string } {
+function failureOf(input: ClaudeHookInput): { error?: string; reason?: ActionFailedReason } {
   if (input.hook_event_name === 'PostToolUseFailure') return { error: input.error || 'the tool failed' };
   const r = input.tool_response as { isError?: boolean; content?: { type?: string; text?: string }[] } | undefined;
   if (!r || typeof r !== 'object' || !r.isError) return {};
-  return { error: (r.content ?? []).map((c) => c.text ?? '').join('\n') || 'the tool reported an error' };
+  return { error: (r.content ?? []).map((c) => c.text ?? '').join('\n') || 'the tool reported an error', reason: 'tool_refused' };
 }

@@ -61,7 +61,7 @@ describe('runAndSettle — the run, and its outcome reported once', () => {
   it('the run throws: one outcome, failed, and the error rethrown as the framework would see it', async () => {
     const scene = await agentScene({ lookup_order: 'allow' });
     await expect(runAndSettle(scene.via, await checked(scene), () => Promise.reject(new Error('order store down')))).rejects.toThrow('order store down');
-    expect(scene.outcomes).toEqual([expect.objectContaining({ outcome: 'failed', error: 'order store down' })]);
+    expect(scene.outcomes).toEqual([expect.objectContaining({ outcome: 'failed', error: 'tool_error' })]);
     await scene.close();
   });
 
@@ -69,7 +69,7 @@ describe('runAndSettle — the run, and its outcome reported once', () => {
     const scene = await agentScene({ lookup_order: 'allow' });
     const out = await runAndSettle(scene.via, await checked(scene), () => ({ status: 'error' }), (o) => (o.status === 'error' ? 'the tool said no' : undefined));
     expect(out).toEqual({ status: 'error' });
-    expect(scene.outcomes).toEqual([expect.objectContaining({ outcome: 'failed', error: 'the tool said no' })]);
+    expect(scene.outcomes).toEqual([expect.objectContaining({ outcome: 'failed', error: 'tool_error' })]);
     await scene.close();
   });
 
