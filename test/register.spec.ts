@@ -3,7 +3,7 @@ import { createRegChallengeStore, registerAgentKey, registerChallenge } from '@h
 import type { ViaMcpClient } from '../src/mcp/client.js';
 import { DECLARE_TOOLS_MAX, type DeclaredTool } from '../src/mcp/declare.js';
 import { McpVerifierError } from '../src/mcp/guard-verifier.js';
-import { humanosHoldsKey, registerAgent } from '../src/mcp/register.js';
+import { humanosHoldsKey, recoverAgent, registerAgent } from '../src/mcp/register.js';
 import { softwareKey } from '../src/key-provider.js';
 
 const AUD = 'did:web:humanos.tech';
@@ -120,5 +120,34 @@ describe('registerAgent with humanosHoldsKey (v0.3 §16.14)', () => {
     const p = platform();
     await registerAgent(p.client, { heldBy: 'humanos' });
     expect(p.calls.map((c) => c.tool)).toEqual(['register']);
+  });
+});
+
+describe('recoverAgent (VIA v0.4 §2.3)', () => {
+  it('presents a new key proven over the dashboard\'s challenge, asking for none of its own', async () => {
+    const store = createRegChallengeStore();
+    const { regNonce } = await registerChallenge({ store });
+    const calls: string[] = [];
+    const client = {
+      callTool: async (tool: string, args: Record<string, unknown> = {}) => {
+        calls.push(tool);
+        // The protocol SDK's own check: a proof over another nonce or `aud` fails here as on the platform.
+        const res = await registerAgentKey(
+          { cnf: { jwk: args.publicKeyJwk as never }, evidence: args.evidence as never, regNonce: args.regNonce as string },
+          { store, audience: AUD },
+        );
+        return { text: JSON.stringify({ did: DID, keyId: `${DID}#key-2`, predecessorId: `${DID}#key-1`, ok: res.ok }), isError: false };
+      },
+    } as unknown as ViaMcpClient;
+
+    const recovered = await recoverAgent(client, await softwareKey(), { regNonce, aud: AUD });
+
+    expect(calls).toEqual(['recover_key']);
+    expect(recovered).toMatchObject({ did: DID, keyId: `${DID}#key-2`, ok: true });
+  });
+
+  it('refuses a key Humanos would hold: recovery is for an agent that holds its own', async () => {
+    const client = { callTool: async () => { throw new Error('reached'); } } as unknown as ViaMcpClient;
+    await expect(recoverAgent(client, humanosHoldsKey as never, { regNonce: 'n', aud: AUD })).rejects.toThrow(TypeError);
   });
 });

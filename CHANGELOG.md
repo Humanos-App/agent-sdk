@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`recoverAgent(client, key, challenge)`** gives an agent that lost its own key a new one, over the connector's
+  `recover_key` (VIA v0.4 §2.3). The agent keeps its DID; the challenge comes from the Humanos dashboard.
 - **Release 1's final names (VIA v0.4 §15.11).** Built on the `@humanos-ai/via-sdk` release 1 build of 2026-12-25.
   Breaking: `mandateId` is `mandate` everywhere, the connector's answers included; `decisionEvent` is `viaEvent`;
   `maxExecutions` is `maxCalls`; a condition's `operator` is `op`; the proof's `action_hash` is `call_digest`, over

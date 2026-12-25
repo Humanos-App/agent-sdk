@@ -65,9 +65,9 @@ async function call<T>(client: ViaMcpClient, tool: string, args: Record<string, 
 }
 
 /**
- * Register the agent's key under the organization whose API key the client holds. The key is the agent: while
- * Humanos has no key rotation (v0.3 §16.5), a new key is a new agent, so keep it — `storedSoftwareKey` does — and
- * registering it again answers the same DID (`existing`). With `humanosHoldsKey`, Humanos holds it instead, and the
+ * Register the agent's key under the organization whose API key the client holds. The key is the agent: a new key
+ * registered is a new agent, so keep it — `storedSoftwareKey` does — and registering it again answers the same DID
+ * (`existing`). An agent that lost its key is recovered instead ({@link recoverAgent}). With `humanosHoldsKey`, Humanos holds it instead, and the
  * client's agent key is the agent: registering again under it answers the same DID.
  *
  * A key is never optional here: a key left out by mistake (a file or a variable that did not load) would register an
@@ -92,5 +92,37 @@ export async function registerAgent(client: ViaMcpClient, key: ViaAgentKey | Hum
     evidence: await key.evidence(regNonce, aud),
     regNonce,
     ...declared,
+  });
+}
+
+/** What the dashboard answers a key recovery with, copied as it is (VIA v0.4 §2.3). Valid 30 minutes, once. */
+export interface KeyRecoveryChallenge {
+  regNonce: string;
+  aud: string;
+}
+
+/** What `recover_key` answers. */
+export interface RecoveredAgent {
+  /** The same agent as before: the guard's `agentDid` does not change. */
+  did: string;
+  keyId: string;
+  /** The key it replaces, revoked with the same change. */
+  predecessorId: string;
+  granted: { assurance: Assurance; binding: Binding };
+  degradedFrom?: Assurance;
+}
+
+/**
+ * Give an agent that lost its key a new one, keeping its DID, its history and its permissions. Someone in the
+ * organization starts the recovery first, on the agent's Keys in the Humanos dashboard, and gives you its challenge.
+ * `key` is a key no agent has yet: `storedSoftwareKey` with a new file makes one. Registering that key instead would
+ * make a new agent. The old key stops at once.
+ */
+export async function recoverAgent(client: ViaMcpClient, key: ViaAgentKey, challenge: KeyRecoveryChallenge): Promise<RecoveredAgent> {
+  if (!isAgentKey(key)) throw new TypeError('recoverAgent needs the agent\'s new key, which it holds itself');
+  return call<RecoveredAgent>(client, 'recover_key', {
+    publicKeyJwk: key.publicJwk,
+    evidence: await key.evidence(challenge.regNonce, challenge.aud),
+    regNonce: challenge.regNonce,
   });
 }
