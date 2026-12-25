@@ -463,15 +463,15 @@ export class ViaGuard {
     return ch.policy ? { agentDid, policy: ch.policy } : undefined;
   }
 
-  /** A PoP over one call's `call_digest`, signed through the key provider. */
-  private sign(agentKey: ViaAgentKey, ch: { aud: string; nonce: string }, call_digest: string): Promise<string> {
+  /** A PoP over one call's `callDigest`, signed through the key provider. */
+  private sign(agentKey: ViaAgentKey, ch: { aud: string; nonce: string }, callDigest: string): Promise<string> {
     return buildDelegatedPoP(
       {
         cnf: { jkt: jwkThumbprint(agentKey.publicJwk) },
         aud: ch.aud,
         nonce: ch.nonce,
         iat: Math.floor((this.opts.now?.() ?? new Date()).getTime() / 1000),
-        call_digest,
+        callDigest,
       },
       agentKey.sign,
     );

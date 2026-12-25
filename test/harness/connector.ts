@@ -71,11 +71,11 @@ export function policyVerifier(opts: PolicyVerifierOptions = {}): { verifier: Gu
     if (!agentKey) return false;
     const d = decodePoP(pop);
     if (!d.ok) return false;
-    const p = d.payload as { nonce?: string; call_digest?: string; cnf?: { jkt?: string } };
+    const p = d.payload as { nonce?: string; callDigest?: string; cnf?: { jkt?: string } };
     if (p.cnf?.jkt !== jkt || !(await verifyPoPSignature(pop, agentKey.publicJwk))) return false;
     if (!p.nonce || !nonces.delete(p.nonce)) return false;
     if (!authority.mandate && authority.policy !== TEST_POLICY) return false;
-    return p.call_digest === callDigestOf(authority);
+    return p.callDigest === callDigestOf(authority);
   }
 
   const verifier: GuardVerifier = {

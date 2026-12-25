@@ -238,7 +238,7 @@ describe('ViaGuard writes a call one way, whatever version a verifier names', ()
     await guard.call('list_refunds', { limit: 5 }, () => 'ok');
     expect(sent[0]).toMatchObject({ tool: 'stripe/list_refunds', params: { limit: 5 }, toolDigest: toolDefinitionDigest(LIST) });
     const pop = decodePoP(sent[0]!.pop!);
-    expect(pop.ok && pop.payload?.call_digest).toBe(limitsCallDigest({ policy: 'urn:via:policy:acme' }, 'stripe/list_refunds', { limit: 5 }, toolDefinitionDigest(LIST)));
+    expect(pop.ok && pop.payload?.callDigest).toBe(limitsCallDigest({ policy: 'urn:via:policy:acme' }, 'stripe/list_refunds', { limit: 5 }, toolDefinitionDigest(LIST)));
   });
 });
 

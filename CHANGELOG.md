@@ -6,7 +6,7 @@
   `recover_key` (VIA v0.4 §2.3). The agent keeps its DID; the challenge comes from the Humanos dashboard.
 - **Release 1's final names (VIA v0.4 §15.11).** Built on the `@humanos-ai/via-sdk` release 1 build of 2026-12-25.
   Breaking: `mandateId` is `mandate` everywhere, the connector's answers included; `decisionEvent` is `viaEvent`;
-  `maxExecutions` is `maxCalls`; a condition's `operator` is `op`; the proof's `action_hash` is `call_digest`, over
+  `maxExecutions` is `maxCalls`; a condition's `operator` is `op`; the proof's `action_hash` is `callDigest`, over
   `tool` where it said `action`; `ACTION_COMPLETED` and `ACTION_FAILED` are `CALL_COMPLETED` and `CALL_FAILED`; the
   failure code `tool_timeout` is `tool_timed_out`; evidence types are `device_self` and `attestation_eat`.
   Re-exports: `callDigest`, `limitsCallDigest`, `limitsOutcomeCallDigest`, `CALL_FAILED_REASONS`; `policyActionHash`

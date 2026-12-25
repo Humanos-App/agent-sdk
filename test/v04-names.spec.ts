@@ -75,7 +75,7 @@ describe('tool_changed: the definition is fetched again and the call presented o
     expect(nonceOf(verified[0]!)).toBe(challenges[0]!.nonce);
     expect(nonceOf(verified[1]!)).toBe(challenges[1]!.nonce);
     expect(nonceOf(verified[1]!)).not.toBe(nonceOf(verified[0]!));
-    expect(decodePoP(verified[1]!.pop!).payload!.call_digest).toBe(limitsCallDigest({ policy: 'urn:via:policy:acme' }, KEY, { limit: 5 }, toolDefinitionDigest(NEW)));
+    expect(decodePoP(verified[1]!.pop!).payload!.callDigest).toBe(limitsCallDigest({ policy: 'urn:via:policy:acme' }, KEY, { limit: 5 }, toolDefinitionDigest(NEW)));
     // The outcome is reported against the decision that allowed it.
     await guard.settle(checked);
     expect(t.outcomes).toEqual([{ viaEvent: t.decisions[1]!.viaEvent, outcome: 'completed' }]);
@@ -316,7 +316,7 @@ describe('what the guard sends and signs under a v0.4 policy (v0.4 §15.3, §15.
     expect(out.decision).toBe('allow');
     expect(sent[0]).toMatchObject({ agentDid: AGENT, mandate: 'urn:via:credential:m1', tool: 'stripe/create_refund', params: { amount: 120 }, toolDigest: toolDefinitionDigest(OLD) });
     for (const gone of ['mandateId', 'toolHash', 'executionParams']) expect(sent[0]).not.toHaveProperty(gone);
-    expect(decodePoP(sent[0]!.pop!).payload!.call_digest).toBe(
+    expect(decodePoP(sent[0]!.pop!).payload!.callDigest).toBe(
       limitsCallDigest({ mandate: 'urn:via:credential:m1' }, 'stripe/create_refund', { amount: 120 }, toolDefinitionDigest(OLD)),
     );
     // The outcome names the decision's event as `viaEvent`, in the report and under its proof.
@@ -324,7 +324,7 @@ describe('what the guard sends and signs under a v0.4 policy (v0.4 §15.3, §15.
     expect(report).toMatchObject({ mandate: 'urn:via:credential:m1', viaEvent: 'urn:via:event:d1', outcome: 'completed' });
     expect(report).not.toHaveProperty('decisionEventId');
     // §15.3 — a report names no tool: JCS({ mandate, tool, params, noTool: true }).
-    expect(decodePoP(report.pop).payload!.call_digest).toBe(
+    expect(decodePoP(report.pop).payload!.callDigest).toBe(
       limitsOutcomeCallDigest({ mandate: 'urn:via:credential:m1' }, 'report_outcome', limitsOutcomeParams('urn:via:event:d1', 'completed')),
     );
   });
@@ -339,7 +339,7 @@ describe('what the guard sends and signs under a v0.4 policy (v0.4 §15.3, §15.
         aud: ch.aud,
         nonce: ch.nonce,
         iat: Math.floor(Date.now() / 1000),
-        call_digest: limitsOutcomeCallDigest({ policy: ch.policy! }, 'report_outcome', limitsOutcomeParams('urn:via:event:none', 'completed')),
+        callDigest: limitsOutcomeCallDigest({ policy: ch.policy! }, 'report_outcome', limitsOutcomeParams('urn:via:event:none', 'completed')),
       },
       agentKey.sign,
     );

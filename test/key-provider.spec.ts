@@ -20,7 +20,7 @@ describe('key providers — where the key lives is what the rung can be', () => 
   it('a delegated PoP exposes no private key and is a via-pop+jwt the protocol SDK verifies (A1–A3, A6)', async () => {
     const key = await softwareKey();
     expect((key as unknown as Record<string, unknown>).privateJwk).toBeUndefined();
-    const payload = { cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: 'did:web:verifier.test', nonce: 'n-1', iat: 1_757_160_000, call_digest: callDigest('urn:via:credential:m', 'book_load', { tool: 'book_load', load_id: 'L-1' }) };
+    const payload = { cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: 'did:web:verifier.test', nonce: 'n-1', iat: 1_757_160_000, callDigest: callDigest('urn:via:credential:m', 'book_load', { tool: 'book_load', load_id: 'L-1' }) };
     const pop = await buildDelegatedPoP(payload, key.sign);
     const decoded = decodePoP(pop);
     expect(decoded.ok).toBe(true);

@@ -72,11 +72,11 @@ async function setup() {
   return { t, key, guard, reports, answers, grant };
 }
 
-/** A proof over `call_digest`, on a fresh challenge of the test verifier. */
+/** A proof over `callDigest`, on a fresh challenge of the test verifier. */
 async function popOver(t: { verifier: GuardVerifier }, key: ViaAgentKey, hashOf: (ch: ChallengeGrant) => string, mandate?: string): Promise<{ pop: string; ch: ChallengeGrant }> {
   const ch = (await t.verifier.challenge({ agentDid: AGENT, ...(mandate ? { mandate } : {}) })) as ChallengeGrant;
   const pop = await buildDelegatedPoP(
-    { cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: ch.aud, nonce: ch.nonce, iat: Math.floor(Date.now() / 1000), call_digest: hashOf(ch) },
+    { cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: ch.aud, nonce: ch.nonce, iat: Math.floor(Date.now() / 1000), callDigest: hashOf(ch) },
     key.sign,
   );
   return { pop, ch };
@@ -95,7 +95,7 @@ describe("an outcome report's proof under a v0.4 policy (v0.4 §15.3)", () => {
     expect(t.decisions[0]).toMatchObject({ decision: 'allow', mandate: mandate.id });
     expect(reports[0]).toMatchObject({ agentDid: AGENT, mandate: mandate.id, viaEvent, outcome: 'completed' });
     expect(reports[0]).not.toHaveProperty('policy');
-    expect(decodePoP(reports[0]!.pop!).payload!.call_digest).toBe(
+    expect(decodePoP(reports[0]!.pop!).payload!.callDigest).toBe(
       limitsOutcomeCallDigest({ mandate: mandate.id }, 'report_outcome', limitsOutcomeParams(viaEvent, 'completed')),
     );
     expect(answers).toEqual([{ recorded: {} }]);
@@ -109,7 +109,7 @@ describe("an outcome report's proof under a v0.4 policy (v0.4 §15.3)", () => {
     const viaEvent = t.decisions[0]!.viaEvent;
     expect(reports[0]).toMatchObject({ agentDid: AGENT, policy: POLICY, viaEvent, outcome: 'completed' });
     expect(reports[0]).not.toHaveProperty('mandate');
-    const signed = decodePoP(reports[0]!.pop!).payload!.call_digest;
+    const signed = decodePoP(reports[0]!.pop!).payload!.callDigest;
     expect(signed).toBe(limitsOutcomeCallDigest({ policy: POLICY }, 'report_outcome', limitsOutcomeParams(viaEvent, 'completed')));
     // Not a tool call's input, which a call of a tool named `report_outcome` would sign.
     expect(signed).not.toBe(bareDigest(limitsOutcomeParams(viaEvent, 'completed')));
@@ -177,7 +177,7 @@ describe('a failed outcome is reported as a code, never the tool’s own text (v
     expect(JSON.stringify(reports[0])).not.toContain('4242');
     expect(JSON.stringify(reports[0])).not.toContain('ana@example.test');
     // The proof binds the code, not the text.
-    expect(decodePoP(reports[0]!.pop!).payload!.call_digest).toBe(limitsOutcomeCallDigest({ policy: POLICY }, 'report_outcome', limitsOutcomeParams(viaEvent, 'failed', code)));
+    expect(decodePoP(reports[0]!.pop!).payload!.callDigest).toBe(limitsOutcomeCallDigest({ policy: POLICY }, 'report_outcome', limitsOutcomeParams(viaEvent, 'failed', code)));
     expect(answers).toEqual([{ recorded: {} }]);
     expect(t.outcomes).toEqual([{ viaEvent, outcome: 'failed', error: code }]);
   });

@@ -78,7 +78,7 @@ describe('ViaGuard — the per-call pipeline (v0.3 §16.11, §16.6)', () => {
     expect(v.params).toEqual({ load_id: 'L-1' }); // the tool's own inputs alone
     expect(v.toolDigest).toBe(''); // a tool the guard was not given names no definition
     const pop = payloadOf(v.pop);
-    expect(pop.payload.call_digest).toBe(limitsCallDigest({ mandate: MANDATE.id }, 'book_load', v.params, ''));
+    expect(pop.payload.callDigest).toBe(limitsCallDigest({ mandate: MANDATE.id }, 'book_load', v.params, ''));
     expect(pop.payload.aud).toBe('did:web:humanos.tech:org:test');
     expect(pop.jkt).toBe(jwkThumbprint(agentKey.publicJwk));
     expect(await verifyPoPSignature(v.pop!, agentKey.publicJwk)).toBe(true);
@@ -88,7 +88,7 @@ describe('ViaGuard — the per-call pipeline (v0.3 §16.11, §16.6)', () => {
     expect(reported[0]).toMatchObject({ agentDid: AGENT, mandate: MANDATE.id, viaEvent: 'urn:via:event:decision', outcome: 'completed' });
     const rp = payloadOf(reported[0]!.pop);
     // v0.4 §15.3 — a report names no tool: JCS({ mandate, action, params, noTool: true }).
-    expect(rp.payload.call_digest).toBe(limitsOutcomeCallDigest({ mandate: MANDATE.id }, 'report_outcome', { viaEvent: 'urn:via:event:decision', outcome: 'completed' }));
+    expect(rp.payload.callDigest).toBe(limitsOutcomeCallDigest({ mandate: MANDATE.id }, 'report_outcome', { viaEvent: 'urn:via:event:decision', outcome: 'completed' }));
     expect(rp.payload.nonce).not.toBe(pop.payload.nonce); // never the same nonce twice
   });
 
@@ -179,7 +179,7 @@ describe('ViaGuard — a call with no mandate, on the organization policy (v0.3 
     expect(challenged[0]).toEqual({ agentDid: AGENT });
     expect(verified[0]).toMatchObject({ policy: POLICY, agentDid: AGENT, tool: 'kb_search' });
     expect(verified[0]).not.toHaveProperty('mandate');
-    expect(payloadOf(verified[0]!.pop).payload.call_digest).toBe(limitsCallDigest({ policy: POLICY }, 'kb_search', { q: 'refunds' }, ''));
+    expect(payloadOf(verified[0]!.pop).payload.callDigest).toBe(limitsCallDigest({ policy: POLICY }, 'kb_search', { q: 'refunds' }, ''));
     expect(reported[0]).toMatchObject({ policy: POLICY, agentDid: AGENT, viaEvent: 'urn:via:event:d', outcome: 'completed' });
   });
 
