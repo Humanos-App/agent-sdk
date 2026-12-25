@@ -68,7 +68,7 @@ describe('Cloudflare Agents (an Agent in workerd, through the AI SDK adapter)', 
     expect(out.runtime).toBe('Cloudflare-Workers');
     expect(out.ran).toEqual(['lookup_order']);
     expect(scene.decisions).toMatchObject([{ tool: 'support-desk/lookup_order', decision: 'allow' }]);
-    expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'completed' }]);
+    expect(scene.outcomes).toEqual([{ viaEvent: scene.decisions[0]!.viaEvent, outcome: 'completed' }]);
     expect(results[0]!.text).toContain('A-1');
   });
 
@@ -81,7 +81,7 @@ describe('Cloudflare Agents (an Agent in workerd, through the AI SDK adapter)', 
 
   it('a tool error is reported as failed', async () => {
     const { scene } = await play({ lookup_order: 'allow' }, [{ calls: [LOOKUP] }], { failing: ['lookup_order'] });
-    expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'failed', error: 'order store down' }]);
+    expect(scene.outcomes).toEqual([{ viaEvent: scene.decisions[0]!.viaEvent, outcome: 'failed', error: 'order store down' }]);
   });
 
   it('Delegate: refused mandate_required while no mandate covers it', async () => {

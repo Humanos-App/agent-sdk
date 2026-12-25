@@ -36,7 +36,7 @@ export type { GuardOptions, GuardCallOptions, GuardCallOutcome, GuardCallContext
 export { MiniPlatformClient } from './client.js';
 export type { JoinResult } from './client.js';
 
-// Two-phase outcome kinds (ACTION_COMPLETED / ACTION_FAILED).
+// Two-phase outcome kinds (CALL_COMPLETED / CALL_FAILED).
 export { AGENT_OUTCOME_EVENTS, asEventType, failureReason } from './events.js';
 export type { AgentOutcomeKind, ActionFailedReason } from './events.js';
 

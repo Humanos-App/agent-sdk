@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ViaAgentKey } from '../../src/key-provider.js';
 import { signRequest, type ViaMcpClient } from '../../src/mcp/client.js';
-import { decodePoP, jwkThumbprint, limitsActionHash, limitsOutcomeActionHash, limitsOutcomeParams, verifyPoPSignature } from '../../src/sdk.js';
+import { decodePoP, jwkThumbprint, limitsCallDigest, limitsOutcomeCallDigest, limitsOutcomeParams, verifyPoPSignature } from '../../src/sdk.js';
 import type { CallAuthority, GuardVerifier, VerifyOutcome } from '../../src/types.js';
 
 /** A tool's access in the test policy: allowed, not allowed, or left to a person's mandate. */
@@ -28,14 +28,14 @@ export interface TestDecision {
   tool: string;
   decision: VerifyOutcome['decision'];
   reason?: string;
-  decisionEvent: string;
+  viaEvent: string;
   /** The mandate the call presented; none when it bound the policy. */
   mandate?: string;
 }
 
 /** One outcome reported to the test verifier. */
 export interface TestOutcome {
-  decisionEvent: string;
+  viaEvent: string;
   outcome: 'completed' | 'failed';
   error?: string;
 }
@@ -51,8 +51,8 @@ export interface PolicyVerifierOptions {
 
 /**
  * A verifier deciding on a policy of tool accesses alone, the way a v0.4 call is written (v0.4 §15.3): the proof over
- * `{ mandate | policy, tool, params, toolDigest }`, an outcome report's over `{ mandate | policy, action, params,
- * noTool: true }` with params `{ decisionEvent, outcome, error? }`.
+ * `{ mandate | policy, tool, params, toolDigest }`, an outcome report's over `{ mandate | policy, tool, params,
+ * noTool: true }` with params `{ viaEvent, outcome, error? }`.
  * It checks no definition and no limit: `createLimitsTestVerifier` runs the protocol's own decision.
  */
 export function policyVerifier(opts: PolicyVerifierOptions = {}): { verifier: GuardVerifier; decisions: TestDecision[]; outcomes: TestOutcome[] } {
@@ -63,7 +63,7 @@ export function policyVerifier(opts: PolicyVerifierOptions = {}): { verifier: Gu
   const outcomes: TestOutcome[] = [];
 
   /** With no proof the connector refuses the request outright unless Humanos holds the key, and so does this: it throws. */
-  async function popOk(pop: string | undefined, authority: CallAuthority, actionHashOf: (a: CallAuthority) => string): Promise<boolean> {
+  async function popOk(pop: string | undefined, authority: CallAuthority, callDigestOf: (a: CallAuthority) => string): Promise<boolean> {
     if (!pop) {
       if (agentKey) throw new Error('no `pop`: an agent holding its own key must present a proof-of-possession');
       return true;
@@ -71,11 +71,11 @@ export function policyVerifier(opts: PolicyVerifierOptions = {}): { verifier: Gu
     if (!agentKey) return false;
     const d = decodePoP(pop);
     if (!d.ok) return false;
-    const p = d.payload as { nonce?: string; action_hash?: string; cnf?: { jkt?: string } };
+    const p = d.payload as { nonce?: string; call_digest?: string; cnf?: { jkt?: string } };
     if (p.cnf?.jkt !== jkt || !(await verifyPoPSignature(pop, agentKey.publicJwk))) return false;
     if (!p.nonce || !nonces.delete(p.nonce)) return false;
     if (!authority.mandate && authority.policy !== TEST_POLICY) return false;
-    return p.action_hash === actionHashOf(authority);
+    return p.call_digest === callDigestOf(authority);
   }
 
   const verifier: GuardVerifier = {
@@ -88,12 +88,12 @@ export function policyVerifier(opts: PolicyVerifierOptions = {}): { verifier: Gu
     verify: async (input) => {
       const { tool, params, pop, toolDigest, mandate, policy, agentDid } = input;
       const authority: CallAuthority = { agentDid, ...(mandate ? { mandate } : {}), ...(policy ? { policy } : {}) };
-      const decisionEvent = `urn:via:event:${randomUUID()}`;
-      const answer = (o: Omit<VerifyOutcome, 'decisionEvent'>): VerifyOutcome => {
-        decisions.push({ tool, decision: o.decision, ...(o.reason ? { reason: o.reason } : {}), decisionEvent, ...(mandate ? { mandate } : {}) });
-        return { ...o, decisionEvent };
+      const viaEvent = `urn:via:event:${randomUUID()}`;
+      const answer = (o: Omit<VerifyOutcome, 'viaEvent'>): VerifyOutcome => {
+        decisions.push({ tool, decision: o.decision, ...(o.reason ? { reason: o.reason } : {}), viaEvent, ...(mandate ? { mandate } : {}) });
+        return { ...o, viaEvent };
       };
-      const covers = (a: CallAuthority) => limitsActionHash(a.mandate ? { mandate: a.mandate } : { policy: a.policy! }, tool, params, toolDigest ?? '');
+      const covers = (a: CallAuthority) => limitsCallDigest(a.mandate ? { mandate: a.mandate } : { policy: a.policy! }, tool, params, toolDigest ?? '');
       if (!(await popOk(pop, authority, covers))) return answer({ decision: 'deny', reason: 'pop_invalid', evaluations: [] });
       const set = opts.tools?.[tool.slice(tool.lastIndexOf('/') + 1)];
       if (!set) return answer({ decision: 'allow', evaluations: [], unset: true });
@@ -103,13 +103,13 @@ export function policyVerifier(opts: PolicyVerifierOptions = {}): { verifier: Gu
       return answer({ decision: 'deny', reason: 'mandate_required', evaluations: [] });
     },
     reportOutcome: async (input) => {
-      const { decisionEvent, outcome, error, pop, mandate, policy, agentDid } = input;
+      const { viaEvent, outcome, error, pop, mandate, policy, agentDid } = input;
       const authority: CallAuthority = { agentDid, ...(mandate ? { mandate } : {}), ...(policy ? { policy } : {}) };
-      const params = limitsOutcomeParams(decisionEvent, outcome, error);
-      const covers = (a: CallAuthority) => limitsOutcomeActionHash(a.mandate ? { mandate: a.mandate } : { policy: a.policy! }, 'report_outcome', params);
+      const params = limitsOutcomeParams(viaEvent, outcome, error);
+      const covers = (a: CallAuthority) => limitsOutcomeCallDigest(a.mandate ? { mandate: a.mandate } : { policy: a.policy! }, 'report_outcome', params);
       if (!(await popOk(pop, authority, covers))) return { rejected: 'pop_invalid' };
-      if (!decisions.some((d) => d.decisionEvent === decisionEvent)) return { rejected: 'decision_not_found' };
-      outcomes.push({ decisionEvent, outcome, ...(error ? { error } : {}) });
+      if (!decisions.some((d) => d.viaEvent === viaEvent)) return { rejected: 'decision_not_found' };
+      outcomes.push({ viaEvent, outcome, ...(error ? { error } : {}) });
       return { recorded: {} };
     },
   };

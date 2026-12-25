@@ -57,9 +57,9 @@ export interface ClaudeAgentSdkHumanos {
 export async function claudeAgentSdk(from?: Via | ViaOptions): Promise<ClaudeAgentSdkHumanos> {
   const v = await viaFrom(from);
   const services = new Map<string, string>();
-  const calls = new Map<string, Pick<GuardCheck, 'decisionId' | 'mandateId'>>();
+  const calls = new Map<string, Pick<GuardCheck, 'decisionId' | 'mandate'>>();
   const pending = {
-    put: (id: string, c: Pick<GuardCheck, 'decisionId' | 'mandateId'>) => void calls.set(id, c),
+    put: (id: string, c: Pick<GuardCheck, 'decisionId' | 'mandate'>) => void calls.set(id, c),
     take: (id: string) => {
       const c = calls.get(id);
       calls.delete(id);

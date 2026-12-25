@@ -105,8 +105,8 @@ describe('registerAgent with humanosHoldsKey (v0.3 §16.14)', () => {
   });
 
   it("throws the platform's refusal: the organization's own API key cannot register an agent with no key", async () => {
-    const p = platform({ register: "custodial_needs_agent_key: the organization's API key registers an agent that holds its own key" });
-    await expect(registerAgent(p.client, humanosHoldsKey)).rejects.toThrow(/custodial_needs_agent_key/);
+    const p = platform({ register: "agent_key_required: the organization's API key registers an agent that holds its own key" });
+    await expect(registerAgent(p.client, humanosHoldsKey)).rejects.toThrow(/agent_key_required/);
   });
 
   // @invariant a key left out is an error, never an agent whose key Humanos holds.

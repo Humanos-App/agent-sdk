@@ -69,7 +69,7 @@ export interface ViaMcpProxyConfig {
     tool: ProxiedTool;
     args: Record<string, unknown>;
     /** The mandate the call presented; absent for one the organization's policy decided alone (v0.3 §21.3). */
-    mandateId?: string;
+    mandate?: string;
     outcome: VerifyOutcome;
   }) => UpstreamCallExtra | undefined | Promise<UpstreamCallExtra | undefined>;
   plainReason?: (reason?: string) => string;
@@ -242,10 +242,10 @@ export async function startViaMcpProxy(cfg: ViaMcpProxyConfig): Promise<ViaMcpPr
         args,
         async (a, ctx) => {
           const extra = cfg.decorateCall
-            ? await cfg.decorateCall({ tool, args: a, ...(ctx.mandateId ? { mandateId: ctx.mandateId } : {}), outcome: ctx.outcome })
+            ? await cfg.decorateCall({ tool, args: a, ...(ctx.mandate ? { mandate: ctx.mandate } : {}), outcome: ctx.outcome })
             : callProofExtra(ctx.outcome);
           const r = await tool.upstream.callTool(tool.upstreamName, a, extra);
-          if (r.isError) throw new UpstreamToolError(r); // reported as ACTION_FAILED, then surfaced as the server said it
+          if (r.isError) throw new UpstreamToolError(r); // reported as CALL_FAILED, then surfaced as the server said it
           return r;
         },
         { ...audienceOf(tool.upstream.server?.origin), ...(named ? { named } : {}), refetch },

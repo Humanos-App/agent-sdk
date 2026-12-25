@@ -181,7 +181,7 @@ export function runContract(driver: FrameworkDriver): void {
       const { scene, ran, results } = await play(driver, { policy: { lookup_order: 'allow' }, steps: [{ calls: [LOOKUP] }] });
       expect(ran).toEqual([{ tool: 'lookup_order', args: { order_id: 'A-1' } }]);
       expect(scene.decisions).toMatchObject([{ tool: expect.stringMatching(/(^|\/)lookup_order$/), decision: 'allow' }]);
-      expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'completed' }]);
+      expect(scene.outcomes).toEqual([{ viaEvent: scene.decisions[0]!.viaEvent, outcome: 'completed' }]);
       expect(results[0]!.text).toContain('A-1');
     });
 
@@ -195,7 +195,7 @@ export function runContract(driver: FrameworkDriver): void {
 
     scenario('tool-error', 'a tool error is reported as failed, and the model sees the error', async () => {
       const { scene, results, error } = await play(driver, { policy: { lookup_order: 'allow' }, steps: [{ calls: [LOOKUP] }], local: { failing: ['lookup_order'] }, allowRunError: driver.toolErrorsThrow ?? false });
-      expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'failed', error: 'order store down' }]);
+      expect(scene.outcomes).toEqual([{ viaEvent: scene.decisions[0]!.viaEvent, outcome: 'failed', error: 'order store down' }]);
       if (driver.toolErrorsThrow) expect(String(error)).toContain('order store down');
       else expect(results[0]!.text).toContain('order store down');
     });
@@ -214,7 +214,7 @@ export function runContract(driver: FrameworkDriver): void {
       });
       expect(ran.map((r) => r.args.order_id).sort()).toEqual(['A-1', 'A-2']);
       expect(scene.decisions).toHaveLength(2);
-      expect(new Set(scene.outcomes.map((o) => o.decisionEvent))).toEqual(new Set(scene.decisions.map((d) => d.decisionEvent)));
+      expect(new Set(scene.outcomes.map((o) => o.viaEvent))).toEqual(new Set(scene.decisions.map((d) => d.viaEvent)));
     });
 
     scenario('down', 'Humanos unreachable: the tool never runs', async () => {

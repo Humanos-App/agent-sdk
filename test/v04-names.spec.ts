@@ -18,7 +18,7 @@ import { LIMITS_REFUSALS, defaultPlainReason, nextStep, refusalText } from '../s
 import { ToolRegistry } from '../src/mcp/tool-registry.js';
 import { createViaMcp } from '../src/mcp/transport.js';
 import { inProcessUpstream } from '../src/mcp/upstream.js';
-import { decodePoP, jwkThumbprint, limitsActionHash, limitsOutcomeActionHash, limitsOutcomeParams, toolDefinitionDigest } from '../src/sdk.js';
+import { decodePoP, jwkThumbprint, limitsCallDigest, limitsOutcomeCallDigest, limitsOutcomeParams, toolDefinitionDigest } from '../src/sdk.js';
 import { createLimitsTestVerifier, type LimitsPolicy, type ToolDefinition } from '../src/testing.js';
 import type { ChallengeGrant, GuardTool, GuardVerifier, VerifyInput, VerifyOutcome } from '../src/types.js';
 import { fakeConnector } from './harness/connector.js';
@@ -75,10 +75,10 @@ describe('tool_changed: the definition is fetched again and the call presented o
     expect(nonceOf(verified[0]!)).toBe(challenges[0]!.nonce);
     expect(nonceOf(verified[1]!)).toBe(challenges[1]!.nonce);
     expect(nonceOf(verified[1]!)).not.toBe(nonceOf(verified[0]!));
-    expect(decodePoP(verified[1]!.pop!).payload!.action_hash).toBe(limitsActionHash({ policy: 'urn:via:policy:acme' }, KEY, { limit: 5 }, toolDefinitionDigest(NEW)));
+    expect(decodePoP(verified[1]!.pop!).payload!.call_digest).toBe(limitsCallDigest({ policy: 'urn:via:policy:acme' }, KEY, { limit: 5 }, toolDefinitionDigest(NEW)));
     // The outcome is reported against the decision that allowed it.
     await guard.settle(checked);
-    expect(t.outcomes).toEqual([{ decisionEvent: t.decisions[1]!.decisionEvent, outcome: 'completed' }]);
+    expect(t.outcomes).toEqual([{ viaEvent: t.decisions[1]!.viaEvent, outcome: 'completed' }]);
   });
 
   it("the guard's own tools: the source is asked again, and its new definition presented", async () => {
@@ -300,13 +300,13 @@ describe('the challenge: its end is `exp`, and no proof is sent with a nonce pas
 });
 
 describe('what the guard sends and signs under a v0.4 policy (v0.4 §15.3, §15.8)', () => {
-  it('verify carries `mandate`, `toolDigest`; the proof is over JCS({ mandate, action, params, toolDigest }) with the tool’s key as `action`', async () => {
+  it('verify carries `mandate`, `toolDigest`; the proof is over JCS({ mandate, tool, params, toolDigest })', async () => {
     const agentKey = await softwareKey();
     const sent: VerifyInput[] = [];
     const reported: unknown[] = [];
     const verifier: GuardVerifier = {
       challenge: () => ({ nonce: 'n', aud: 'did:web:v', iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 60, policy: 'urn:via:policy:p' }),
-      verify: (input) => (sent.push(input), { decision: 'allow', evaluations: [], decisionEvent: 'urn:via:event:d1' }),
+      verify: (input) => (sent.push(input), { decision: 'allow', evaluations: [], viaEvent: 'urn:via:event:d1' }),
       reportOutcome: (input) => (reported.push(input), { recorded: {} }),
     };
     const mandate = { id: 'urn:via:credential:m1', specVersion: '0.4' } as never;
@@ -315,18 +315,17 @@ describe('what the guard sends and signs under a v0.4 policy (v0.4 §15.3, §15.
 
     expect(out.decision).toBe('allow');
     expect(sent[0]).toMatchObject({ agentDid: AGENT, mandate: 'urn:via:credential:m1', tool: 'stripe/create_refund', params: { amount: 120 }, toolDigest: toolDefinitionDigest(OLD) });
-    expect(sent[0]).not.toHaveProperty('mandateId');
-    expect(sent[0]).not.toHaveProperty('toolHash');
-    expect(decodePoP(sent[0]!.pop!).payload!.action_hash).toBe(
-      limitsActionHash({ mandate: 'urn:via:credential:m1' }, 'stripe/create_refund', { amount: 120 }, toolDefinitionDigest(OLD)),
+    for (const gone of ['mandateId', 'toolHash', 'executionParams']) expect(sent[0]).not.toHaveProperty(gone);
+    expect(decodePoP(sent[0]!.pop!).payload!.call_digest).toBe(
+      limitsCallDigest({ mandate: 'urn:via:credential:m1' }, 'stripe/create_refund', { amount: 120 }, toolDefinitionDigest(OLD)),
     );
-    // The outcome names the decision's event as `decisionEvent`, in the report and under its proof.
-    const report = reported[0] as { mandate: string; decisionEvent: string; outcome: string; pop: string };
-    expect(report).toMatchObject({ mandate: 'urn:via:credential:m1', decisionEvent: 'urn:via:event:d1', outcome: 'completed' });
+    // The outcome names the decision's event as `viaEvent`, in the report and under its proof.
+    const report = reported[0] as { mandate: string; viaEvent: string; outcome: string; pop: string };
+    expect(report).toMatchObject({ mandate: 'urn:via:credential:m1', viaEvent: 'urn:via:event:d1', outcome: 'completed' });
     expect(report).not.toHaveProperty('decisionEventId');
-    // §15.3 — a report names no tool: JCS({ mandate, action, params, noTool: true }).
-    expect(decodePoP(report.pop).payload!.action_hash).toBe(
-      limitsOutcomeActionHash({ mandate: 'urn:via:credential:m1' }, 'report_outcome', limitsOutcomeParams('urn:via:event:d1', 'completed')),
+    // §15.3 — a report names no tool: JCS({ mandate, tool, params, noTool: true }).
+    expect(decodePoP(report.pop).payload!.call_digest).toBe(
+      limitsOutcomeCallDigest({ mandate: 'urn:via:credential:m1' }, 'report_outcome', limitsOutcomeParams('urn:via:event:d1', 'completed')),
     );
   });
 
@@ -340,14 +339,14 @@ describe('what the guard sends and signs under a v0.4 policy (v0.4 §15.3, §15.
         aud: ch.aud,
         nonce: ch.nonce,
         iat: Math.floor(Date.now() / 1000),
-        action_hash: limitsOutcomeActionHash({ policy: ch.policy! }, 'report_outcome', limitsOutcomeParams('urn:via:event:none', 'completed')),
+        call_digest: limitsOutcomeCallDigest({ policy: ch.policy! }, 'report_outcome', limitsOutcomeParams('urn:via:event:none', 'completed')),
       },
       agentKey.sign,
     );
     // Read as the decision, `decisionEventId` would make the proof match and the answer `decision_not_found`. Unread,
     // the report binds no decision and its proof matches nothing.
     expect(await limits.verifier.reportOutcome({ agentDid: AGENT, policy: ch.policy, decisionEventId: 'urn:via:event:none', outcome: 'completed', pop } as never)).toEqual({
-      rejected: 'action_hash_mismatch',
+      rejected: 'call_digest_mismatch',
     });
   });
 });
@@ -411,7 +410,7 @@ describe('a refusal: its code, why, and the next step (v0.4 §15.8)', () => {
 describe('a mandate request writes v0.4’s names (v0.4 §15.2, §15.11)', () => {
   const sentBy = async (send: (client: never) => Promise<unknown>) => {
     const sent: Record<string, unknown>[] = [];
-    const client = { callTool: async (_name: string, args: Record<string, unknown> = {}) => (sent.push(args), { text: JSON.stringify({ mandateId: 'm1', status: 'PENDING' }), isError: false }) };
+    const client = { callTool: async (_name: string, args: Record<string, unknown> = {}) => (sent.push(args), { text: JSON.stringify({ mandate: 'm1', status: 'PENDING' }), isError: false }) };
     await send(client as never);
     return sent[0]!;
   };
@@ -421,12 +420,12 @@ describe('a mandate request writes v0.4’s names (v0.4 §15.2, §15.11)', () =>
       requestMandate(client, AGENT, {
         kind: 'limits',
         description: 'Refund order 1182, up to 120 EUR',
-        maxExecutions: 1,
+        maxCalls: 1,
         tools: toolLimits({ key: 'stripe/create_refund', definition: OLD }, [
-          { left: 'params.amount', operator: '<=', value: 120 },
-          { left: 'tags[]', operator: 'in', value: ['refund', 'goodwill'] },
-          { left: 'currency', operator: 'in', value: ['EUR'] },
-          { left: 'params.context', operator: '==', value: 'support' },
+          { left: 'params.amount', op: '<=', value: 120 },
+          { left: 'tags[]', op: 'in', value: ['refund', 'goodwill'] },
+          { left: 'currency', op: 'in', value: ['EUR'] },
+          { left: 'params.context', op: '==', value: 'support' },
         ]),
       }),
     );
@@ -434,12 +433,12 @@ describe('a mandate request writes v0.4’s names (v0.4 §15.2, §15.11)', () =>
       'stripe/create_refund': {
         digest: toolDefinitionDigest(OLD),
         rules: [
-          { conditions: [{ left: 'amount', operator: '<=', value: 120 }] },
-          { conditions: [{ left: 'tags[]', operator: 'in', value: ['refund', 'goodwill'] }] },
+          { conditions: [{ left: 'amount', op: '<=', value: 120 }] },
+          { conditions: [{ left: 'tags[]', op: 'in', value: ['refund', 'goodwill'] }] },
           // One value under `in` is sent as written: the issuer signs it as `==`.
-          { conditions: [{ left: 'currency', operator: 'in', value: ['EUR'] }] },
+          { conditions: [{ left: 'currency', op: 'in', value: ['EUR'] }] },
           // `params.` is the one spelling of an input named as a word a rule reads.
-          { conditions: [{ left: 'params.context', operator: '==', value: 'support' }] },
+          { conditions: [{ left: 'params.context', op: '==', value: 'support' }] },
         ],
       },
     });
@@ -452,10 +451,10 @@ describe('a mandate request writes v0.4’s names (v0.4 §15.2, §15.11)', () =>
       requestMandate(client as never, AGENT, {
         kind: 'limits',
         description: 'x',
-        maxExecutions: 1,
-        tools: toolLimits({ key: 'stripe/create_refund', definition: OLD }, [{ left: 'tags', operator: 'every_in' as never, value: ['a'] }]),
+        maxCalls: 1,
+        tools: toolLimits({ key: 'stripe/create_refund', definition: OLD }, [{ left: 'tags', op: 'every_in' as never, value: ['a'] }]),
       }),
-    ).toThrow(/"every_in" is gone .*left: "tags\[\]", operator: "in"/);
+    ).toThrow(/"every_in" is gone .*left: "tags\[\]", op: "in"/);
     expect(client.callTool).not.toHaveBeenCalled();
   });
 });

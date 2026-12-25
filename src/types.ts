@@ -22,9 +22,9 @@ export interface VerifyOutcome {
   /**
    * v0.4 §15.8 — the URN of the event that recorded the decision. The platform signs it ASYNCHRONOUSLY (Humanos
    * appends chain events through an outbox worker), so at answer time only the URN exists. The guard reports the
-   * outcome against `event?.id ?? decisionEvent`.
+   * outcome against `event?.id ?? viaEvent`.
    */
-  decisionEvent?: string;
+  viaEvent?: string;
   /** v0.3 §21.3 — the organization's policy version the call was checked against. */
   policyDigest?: string;
   /** v0.3 §21.3 — no entry of the policy applied to the tool: its `default` decided. */
@@ -96,10 +96,10 @@ export interface VerifyInput extends CallAuthority {
 
 export interface ReportOutcomeInput extends CallAuthority {
   /** The URN of the event that recorded the decision (v0.4 §15.8). */
-  decisionEvent: string;
+  viaEvent: string;
   outcome: 'completed' | 'failed';
   /**
-   * A failure: its code, one of `ACTION_FAILED_REASONS` (v0.4 §15.8.1), which the gateway signs as the event's
+   * A failure: its code, one of `CALL_FAILED_REASONS` (v0.4 §15.8.1), which the gateway signs as the event's
    * `reason`. The tool's own text is never sent.
    */
   error?: string;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ViaDeniedError, ViaGuard, type CallMandate, type MandateSource } from '../src/guard.js';
 import { softwareKey } from '../src/key-provider.js';
-import { decodePoP, jwkThumbprint, limitsActionHash, limitsOutcomeActionHash, verifyPoPSignature } from '../src/sdk.js';
+import { decodePoP, jwkThumbprint, limitsCallDigest, limitsOutcomeCallDigest, verifyPoPSignature } from '../src/sdk.js';
 import type { ViaMandateCredential } from '../src/sdk.js';
 import type { GuardVerifier, MandateRequestHint, ReportOutcomeInput, VerifyInput, VerifyOutcome } from '../src/types.js';
 
@@ -67,7 +67,7 @@ describe('ViaGuard — the per-call pipeline (v0.3 §16.11, §16.6)', () => {
     const { g, agentKey, challenged, verified, reported } = await guard(allow);
     let ran = 0;
     const out = await g.call('book_load', { load_id: 'L-1' }, (args) => { ran++; return { booked: args.load_id }; });
-    expect(out).toMatchObject({ decision: 'allow', result: { booked: 'L-1' }, mandateId: MANDATE.id });
+    expect(out).toMatchObject({ decision: 'allow', result: { booked: 'L-1' }, mandate: MANDATE.id });
     expect(ran).toBe(1);
     expect(challenged[0]).toEqual({ agentDid: AGENT, mandate: MANDATE.id });
 
@@ -78,17 +78,17 @@ describe('ViaGuard — the per-call pipeline (v0.3 §16.11, §16.6)', () => {
     expect(v.params).toEqual({ load_id: 'L-1' }); // the tool's own inputs alone
     expect(v.toolDigest).toBe(''); // a tool the guard was not given names no definition
     const pop = payloadOf(v.pop);
-    expect(pop.payload.action_hash).toBe(limitsActionHash({ mandate: MANDATE.id }, 'book_load', v.params, ''));
+    expect(pop.payload.call_digest).toBe(limitsCallDigest({ mandate: MANDATE.id }, 'book_load', v.params, ''));
     expect(pop.payload.aud).toBe('did:web:humanos.tech:org:test');
     expect(pop.jkt).toBe(jwkThumbprint(agentKey.publicJwk));
     expect(await verifyPoPSignature(v.pop!, agentKey.publicJwk)).toBe(true);
 
     // Second phase: the outcome, against the DECISION event, with its own fresh PoP.
     expect(reported).toHaveLength(1);
-    expect(reported[0]).toMatchObject({ agentDid: AGENT, mandate: MANDATE.id, decisionEvent: 'urn:via:event:decision', outcome: 'completed' });
+    expect(reported[0]).toMatchObject({ agentDid: AGENT, mandate: MANDATE.id, viaEvent: 'urn:via:event:decision', outcome: 'completed' });
     const rp = payloadOf(reported[0]!.pop);
     // v0.4 §15.3 — a report names no tool: JCS({ mandate, action, params, noTool: true }).
-    expect(rp.payload.action_hash).toBe(limitsOutcomeActionHash({ mandate: MANDATE.id }, 'report_outcome', { decisionEvent: 'urn:via:event:decision', outcome: 'completed' }));
+    expect(rp.payload.call_digest).toBe(limitsOutcomeCallDigest({ mandate: MANDATE.id }, 'report_outcome', { viaEvent: 'urn:via:event:decision', outcome: 'completed' }));
     expect(rp.payload.nonce).not.toBe(pop.payload.nonce); // never the same nonce twice
   });
 
@@ -105,7 +105,7 @@ describe('ViaGuard — the per-call pipeline (v0.3 §16.11, §16.6)', () => {
     const { g, reported } = await guard(() => ({ decision: 'deny', reason: 'rule_failed', evaluations: [], event: { id: 'urn:via:event:denied' } as never }), { mode: 'observe' });
     const out = await g.call('book_load', { load_id: 'L-1' }, () => 'ran');
     expect(out).toMatchObject({ decision: 'deny', reason: 'rule_failed', observed: true, result: 'ran' });
-    expect(reported[0]).toMatchObject({ decisionEvent: 'urn:via:event:denied', outcome: 'completed' });
+    expect(reported[0]).toMatchObject({ viaEvent: 'urn:via:event:denied', outcome: 'completed' });
   });
 
   it('a tool that throws is reported as failed and RETHROWN — the guard evidences failures, it does not swallow them', async () => {
@@ -115,10 +115,10 @@ describe('ViaGuard — the per-call pipeline (v0.3 §16.11, §16.6)', () => {
     expect(reported[0]).toMatchObject({ outcome: 'failed', error: 'tool_error' });
   });
 
-  it('reports against decisionEvent when the platform signs the decision asynchronously (outbox), and not at all when it has neither', async () => {
-    const { g, reported } = await guard(() => ({ decision: 'allow', evaluations: [], decisionEvent: 'urn:via:event:pending' }));
+  it('reports against viaEvent when the platform signs the decision asynchronously (outbox), and not at all when it has neither', async () => {
+    const { g, reported } = await guard(() => ({ decision: 'allow', evaluations: [], viaEvent: 'urn:via:event:pending' }));
     await g.call('book_load', {}, () => 'ran');
-    expect(reported[0]!.decisionEvent).toBe('urn:via:event:pending');
+    expect(reported[0]!.viaEvent).toBe('urn:via:event:pending');
     const bare = await guard(() => ({ decision: 'allow', evaluations: [] }));
     await bare.g.call('book_load', {}, () => 'ran');
     expect(bare.reported).toHaveLength(0);
@@ -169,18 +169,18 @@ describe('ViaGuard — the per-call pipeline (v0.3 §16.11, §16.6)', () => {
 describe('ViaGuard — a call with no mandate, on the organization policy (v0.3 §21.4)', () => {
   it('proves the call over {policy, tool, params}, runs it on an allow, and reports its outcome on the policy', async () => {
     const agentKey = await softwareKey();
-    const { verifier, challenged, verified, reported } = recorder(() => ({ decision: 'allow', evaluations: [], decisionEvent: 'urn:via:event:d', unset: true }));
+    const { verifier, challenged, verified, reported } = recorder(() => ({ decision: 'allow', evaluations: [], viaEvent: 'urn:via:event:d', unset: true }));
     const g = new ViaGuard({ agentKey, agentDid: AGENT, verifier });
 
     const out = await g.call('kb_search', { q: 'refunds' }, () => 'found');
 
     expect(out).toMatchObject({ decision: 'allow', result: 'found' });
-    expect(out).not.toHaveProperty('mandateId');
+    expect(out).not.toHaveProperty('mandate');
     expect(challenged[0]).toEqual({ agentDid: AGENT });
     expect(verified[0]).toMatchObject({ policy: POLICY, agentDid: AGENT, tool: 'kb_search' });
     expect(verified[0]).not.toHaveProperty('mandate');
-    expect(payloadOf(verified[0]!.pop).payload.action_hash).toBe(limitsActionHash({ policy: POLICY }, 'kb_search', { q: 'refunds' }, ''));
-    expect(reported[0]).toMatchObject({ policy: POLICY, agentDid: AGENT, decisionEvent: 'urn:via:event:d', outcome: 'completed' });
+    expect(payloadOf(verified[0]!.pop).payload.call_digest).toBe(limitsCallDigest({ policy: POLICY }, 'kb_search', { q: 'refunds' }, ''));
+    expect(reported[0]).toMatchObject({ policy: POLICY, agentDid: AGENT, viaEvent: 'urn:via:event:d', outcome: 'completed' });
   });
 
   it('denies mandate_required, running nothing and verifying nothing, where the verifier names no policy', async () => {
@@ -210,7 +210,7 @@ describe('ViaGuard — the mandate chosen per call (v0.3 §21.3)', () => {
     const { mandates } = source([{ mandate: MANDATE }]);
     const { g, verified, reported } = await guard(allow, { mandate: undefined, mandates });
     let seen: string | undefined;
-    await g.call('issue_credit', { amount: 5 }, (_a, ctx) => { seen = ctx.mandateId; return 'ok'; });
+    await g.call('issue_credit', { amount: 5 }, (_a, ctx) => { seen = ctx.mandate; return 'ok'; });
     expect(seen).toBe(MANDATE.id);
     expect(verified[0]).toMatchObject({ mandate: MANDATE.id });
     expect(reported[0]).toMatchObject({ mandate: MANDATE.id });
@@ -232,7 +232,7 @@ describe('ViaGuard — the mandate chosen per call (v0.3 §21.3)', () => {
       { mandate: undefined, mandates },
     );
     const out = await g.call('issue_credit', {}, () => 'ok');
-    expect(out).toMatchObject({ decision: 'allow', mandateId: other.id });
+    expect(out).toMatchObject({ decision: 'allow', mandate: other.id });
     expect(asked).toEqual([{ tool: 'issue_credit' }, { tool: 'issue_credit', retry: { refused: MANDATE.id } }]);
     expect(verified.map((v) => v.mandate)).toEqual([MANDATE.id, other.id]);
   });
@@ -251,7 +251,7 @@ describe('ViaGuard — the mandate chosen per call (v0.3 §21.3)', () => {
   it('presents no second time when the source has nothing new, and the refusal stands', async () => {
     const { mandates } = source([{ mandate: MANDATE }, { mandate: MANDATE }]);
     const { g, verified } = await guard(() => ({ decision: 'deny', reason: 'mandate_required', evaluations: [] }), { mandate: undefined, mandates });
-    await expect(g.call('issue_credit', {}, () => 'ok')).rejects.toMatchObject({ reason: 'mandate_required', mandateId: MANDATE.id });
+    await expect(g.call('issue_credit', {}, () => 'ok')).rejects.toMatchObject({ reason: 'mandate_required', mandate: MANDATE.id });
     expect(verified).toHaveLength(1);
   });
 
@@ -322,7 +322,7 @@ describe('ViaGuard with no agentKey — Humanos holds the key (v0.3 §16.14)', (
 
     const out = await g.call('book_load', { load_id: 'L-1' }, () => 'booked', { audience: 'https://carrier.example' });
 
-    expect(out).toMatchObject({ decision: 'allow', result: 'booked', mandateId: MANDATE.id });
+    expect(out).toMatchObject({ decision: 'allow', result: 'booked', mandate: MANDATE.id });
     expect(r.challenged).toHaveLength(0);
     expect(r.verified[0]).toEqual({
       agentDid: AGENT,
@@ -336,7 +336,7 @@ describe('ViaGuard with no agentKey — Humanos holds the key (v0.3 §16.14)', (
     expect(r.reported[0]).toEqual({
       agentDid: AGENT,
       mandate: MANDATE.id,
-      decisionEvent: 'urn:via:event:decision',
+      viaEvent: 'urn:via:event:decision',
       outcome: 'completed',
       now: undefined,
     });
@@ -368,7 +368,7 @@ describe('ViaGuard with no agentKey — Humanos holds the key (v0.3 §16.14)', (
     const picks = [undefined, granted];
     const g = new ViaGuard({ agentDid: AGENT, verifier: r.verifier, mandates: { mandateFor: () => picks.shift() } });
 
-    expect(await g.call('wire', {}, () => 'sent')).toMatchObject({ decision: 'allow', mandateId: MANDATE.id });
+    expect(await g.call('wire', {}, () => 'sent')).toMatchObject({ decision: 'allow', mandate: MANDATE.id });
     expect(r.verified.map((v) => v.mandate)).toEqual([undefined, MANDATE.id]);
   });
 });

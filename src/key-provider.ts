@@ -90,8 +90,8 @@ export async function softwareKey(): Promise<ViaAgentKey> {
     claimedAssurance: 'pop',
     claimedBinding: 'self',
     sign: (bytes) => signES256(bytes, kp.privateJwk),
-    // Possession and nothing more: `device-self` with the key's proof (`none` is refused, §16.5).
-    evidence: async (regNonce, aud) => ({ type: 'device-self', proof: await registrationProof(key, regNonce, aud) }),
+    // Possession and nothing more: `device_self` with the key's proof (`none` is refused, §16.5).
+    evidence: async (regNonce, aud) => ({ type: 'device_self', proof: await registrationProof(key, regNonce, aud) }),
   };
   return key;
 }
@@ -159,7 +159,7 @@ function keptKey(initial: StoredKeyFile, minted: boolean, persist: (stored: Stor
     claimedAssurance: 'pop',
     claimedBinding: 'self',
     sign: (bytes) => signES256(bytes, stored.privateJwk),
-    evidence: async (regNonce, aud) => ({ type: 'device-self', proof: await registrationProof(key, regNonce, aud) }),
+    evidence: async (regNonce, aud) => ({ type: 'device_self', proof: await registrationProof(key, regNonce, aud) }),
     get did() {
       return stored.did;
     },
@@ -215,7 +215,7 @@ export async function custodialKey(provider = 'sim-kms'): Promise<ViaAgentKey> {
 // ---- the sim KMS (dev only) ----------------------------------------------------------
 // Previously `custodialKey` shipped an inline `report: {exportable:false}` and the platform
 // "verified" it by reading the agent's own claim back. The real custodial rung is defined by the
-// verifier calling DescribeKey OUT OF BAND, which is what makes it stronger than `device-self`.
+// verifier calling DescribeKey OUT OF BAND, which is what makes it stronger than `device_self`.
 const SIM_KMS = new Map<string, KeyDescription>();
 
 /**
@@ -241,7 +241,7 @@ export async function deviceSelfKey(): Promise<ViaAgentKey> {
     claimedBinding: 'self',
     sign: (bytes) => signES256(bytes, kp.privateJwk),
     evidence: async (regNonce, aud) => ({
-      type: 'device-self',
+      type: 'device_self',
       nonExportable: true,
       proof: await registrationProof(key, regNonce, aud),
     }),
@@ -290,7 +290,7 @@ export async function attestedKey(ca?: NitroCa): Promise<ViaAgentKey> {
     claimedBinding: 'attested',
     sign: (bytes) => signES256(bytes, kp.privateJwk),
     evidence: async (regNonce, aud) => ({
-      type: 'attestation-eat',
+      type: 'attestation_eat',
       docB64: await buildCoseAttestation(authority, {
         publicKeyJwk: kp.publicJwk,
         // Passed THROUGH, not re-encoded: `regNonce` is already base64url (the SDK mints it as

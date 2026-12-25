@@ -14,7 +14,7 @@ export interface Refused {
   /** With `mandate_required`: what to ask a person for. */
   request?: MandateRequestHint;
   /** The mandate the call presented, when it presented one. */
-  mandateId?: string;
+  mandate?: string;
   /** Each rule that ran: with `rule_failed`, the ones that did not pass are named. */
   evaluations?: Evaluation[];
   /** The verifier's answer: what its code names (`input`, `detail`, `consent`, `approvers`). */
@@ -163,7 +163,7 @@ export function refusalText(tool: { name: string; service: string }, refused: Re
     return `Blocked by VIA: ${plainReason(refused.reason)}${detail}. Nothing was sent to ${tool.service}. ${nextStep(refused)}`;
   }
   const { request } = refused;
-  const head = `${refused.mandateId ? 'The mandate this agent holds does not cover' : 'No mandate covers'} ${tool.name} (${tool.service}). Nothing was sent to ${tool.service}. `;
+  const head = `${refused.mandate ? 'The mandate this agent holds does not cover' : 'No mandate covers'} ${tool.name} (${tool.service}). Nothing was sent to ${tool.service}. `;
   if (request?.kind === 'limits') {
     // v0.4 §15.5.3 — the refusal named the tool and whose approval it asks.
     const who = whoMayApprove(request);

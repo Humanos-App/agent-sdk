@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Release 1's final names (VIA v0.4 §15.11).** Built on the `@humanos-ai/via-sdk` release 1 build of 2026-12-25.
+  Breaking: `mandateId` is `mandate` everywhere, the connector's answers included; `decisionEvent` is `viaEvent`;
+  `maxExecutions` is `maxCalls`; a condition's `operator` is `op`; the proof's `action_hash` is `call_digest`, over
+  `tool` where it said `action`; `ACTION_COMPLETED` and `ACTION_FAILED` are `CALL_COMPLETED` and `CALL_FAILED`; the
+  failure code `tool_timeout` is `tool_timed_out`; evidence types are `device_self` and `attestation_eat`.
+  Re-exports: `callDigest`, `limitsCallDigest`, `limitsOutcomeCallDigest`, `CALL_FAILED_REASONS`; `policyActionHash`
+  is gone.
 - **VIA v0.4 is the protocol's first version: v0.3 is gone.** Breaking. A mandate not marked `"0.4"` covers nothing
   and is never presented, and a guard built around one throws; the client's handshake states `["0.4"]`. Removed:
   - MCP extraction and the connector server: `startViaMcpServer`, `ViaMcpServer`, `ViaMcpConfig`,

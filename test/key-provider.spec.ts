@@ -9,7 +9,7 @@ import {
   simKmsDescribeKey,
   softwareKey,
 } from '../src/key-provider.js';
-import { actionHash, decodePoP, jwkThumbprint, verifyPoPSignature } from '../src/sdk.js';
+import { callDigest, decodePoP, jwkThumbprint, verifyPoPSignature } from '../src/sdk.js';
 // The verifier's half, from the protocol package itself: what the platform runs on this evidence.
 import { createRegChallengeStore, registerAgentKey, registerChallenge } from '@humanos-ai/via-sdk';
 
@@ -20,7 +20,7 @@ describe('key providers — where the key lives is what the rung can be', () => 
   it('a delegated PoP exposes no private key and is a via-pop+jwt the protocol SDK verifies (A1–A3, A6)', async () => {
     const key = await softwareKey();
     expect((key as unknown as Record<string, unknown>).privateJwk).toBeUndefined();
-    const payload = { cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: 'did:web:verifier.test', nonce: 'n-1', iat: 1_757_160_000, action_hash: actionHash('urn:via:credential:m', 'book_load', { tool: 'book_load', load_id: 'L-1' }) };
+    const payload = { cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: 'did:web:verifier.test', nonce: 'n-1', iat: 1_757_160_000, call_digest: callDigest('urn:via:credential:m', 'book_load', { tool: 'book_load', load_id: 'L-1' }) };
     const pop = await buildDelegatedPoP(payload, key.sign);
     const decoded = decodePoP(pop);
     expect(decoded.ok).toBe(true);
@@ -39,12 +39,12 @@ describe('key providers — where the key lives is what the rung can be', () => 
   });
 
   it('evidence is the SDK\'s ConfinementEvidence, discriminated on `type`, bound to the nonce where it can be', async () => {
-    expect(await (await softwareKey()).evidence('nonce', AUD)).toMatchObject({ type: 'device-self' });
-    expect(await (await deviceSelfKey()).evidence('nonce', AUD)).toMatchObject({ type: 'device-self', nonExportable: true });
+    expect(await (await softwareKey()).evidence('nonce', AUD)).toMatchObject({ type: 'device_self' });
+    expect(await (await deviceSelfKey()).evidence('nonce', AUD)).toMatchObject({ type: 'device_self', nonExportable: true });
     const custody = await (await custodialKey('sim-kms')).evidence('nonce', AUD);
     expect(custody).toMatchObject({ type: 'custody', ref: { provider: 'sim-kms', keySpec: 'ECC_NIST_P256' } });
     const eat = await (await attestedKey()).evidence('bm9uY2U', AUD);
-    expect(eat).toMatchObject({ type: 'attestation-eat' });
+    expect(eat).toMatchObject({ type: 'attestation_eat' });
     expect(typeof (eat as { docB64: string }).docB64).toBe('string');
     expect((eat as { docB64: string }).docB64.length).toBeGreaterThan(100);
   });
@@ -52,7 +52,7 @@ describe('key providers — where the key lives is what the rung can be', () => 
   // §16.5 (2026-10-14): every key the agent holds proves it is held — the protocol SDK refuses one that does not.
   it.each([
     ['software', softwareKey, ['pop', 'self']],
-    ['device-self', deviceSelfKey, ['pop', 'self']],
+    ['device_self', deviceSelfKey, ['pop', 'self']],
     ['custodial', () => custodialKey('sim-kms'), ['pop', 'custodial']],
     ['attested, root pinned', attestedKey, ['hardware', 'attested']],
     ['attested, root NOT pinned — degraded, held by its proof', forgedAttestedKey, ['pop', 'self']],

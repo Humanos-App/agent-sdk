@@ -87,7 +87,7 @@ export class McpGuardVerifier implements GuardVerifier {
     const r = await this.client.callTool('report_outcome', {
       agentDid: input.agentDid,
       ...authorityOf(input),
-      decisionEvent: input.decisionEvent,
+      viaEvent: input.viaEvent,
       outcome: input.outcome,
       ...(input.error ? { error: input.error } : {}),
       ...(input.pop ? { pop: input.pop } : {}),
@@ -119,7 +119,7 @@ export async function getMandates(client: ViaMcpClient, did: string): Promise<Gu
  * what its calls get.
  */
 export interface AgentLimitRule {
-  conditions: { left: string; operator: string; value?: unknown; right?: string; measure?: string }[];
+  conditions: { left: string; op: string; value?: unknown; right?: string; measure?: string }[];
   otherwise?: 'mandate';
 }
 

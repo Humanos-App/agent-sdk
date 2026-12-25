@@ -9,7 +9,7 @@
  * **It authenticates with the organization's API key, not OAuth.** A third-party agent has no key,
  * so a person consents on its behalf; an agent built with this SDK needs none of that, because its
  * authority is the org's — established at registration under that key and carried by
- * `AFFILIATION`. Nobody is delegating anything, so there is nothing to consent to.
+ * `ACTOR_AFFILIATED`. Nobody is delegating anything, so there is nothing to consent to.
  *
  * No dependencies: `node:crypto` and global `fetch`. This package ships source to agent builders
  * and stays free of platform internals, which is also why the HMAC below is implemented here

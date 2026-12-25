@@ -1,4 +1,4 @@
-import { jwkThumbprint, limitsActionHash, limitsOutcomeActionHash, limitsOutcomeParams, nameOnlyDigest, toolDefinitionDigest } from './sdk.js';
+import { jwkThumbprint, limitsCallDigest, limitsOutcomeCallDigest, limitsOutcomeParams, nameOnlyDigest, toolDefinitionDigest } from './sdk.js';
 import type { ViaMandateCredential } from './sdk.js';
 import { buildDelegatedPoP, type ViaAgentKey } from './key-provider.js';
 import { failureReason, type ActionFailedReason, type AgentOutcomeKind } from './events.js';
@@ -11,7 +11,7 @@ export class ViaDeniedError extends Error {
     public readonly reason: string | undefined,
     public readonly evaluations: Evaluation[],
     /** The mandate the call presented; none when the policy alone decided it. */
-    public readonly mandateId?: string,
+    public readonly mandate?: string,
     /** With `mandate_required`: what to ask a person for (`requestMandate`). */
     public readonly request?: MandateRequestHint,
     /** The verifier's answer: what its code names beside the reason (`input`, `detail`, `consent`, `approvers`). */
@@ -31,7 +31,7 @@ export interface GuardCallOutcome<T = unknown> {
   /** True when a deny was recorded but the tool executed anyway (`observe` mode, R5b). */
   observed?: boolean;
   /** The mandate the call presented; none when the policy alone decided it. */
-  mandateId?: string;
+  mandate?: string;
   /** On a `mandate_required` deny: what to ask a person for (`requestMandate`). */
   request?: MandateRequestHint;
 }
@@ -49,7 +49,7 @@ export interface GuardCheck {
   /** On a deny that `observe` lets through. */
   observed?: boolean;
   /** The mandate the call presented; none when the policy alone decided it. */
-  mandateId?: string;
+  mandate?: string;
   /** On a `mandate_required` deny: what to ask a person for (`requestMandate`). */
   request?: MandateRequestHint;
   /** The decision `settle` reports against. Plain data, so a hook in another process can keep it and settle there. */
@@ -123,7 +123,7 @@ export interface GuardCallContext {
   /** The verifier's answer for THIS call — an `allow`, or the `deny` a tool runs past under `observe`. */
   outcome: VerifyOutcome;
   /** The mandate the call presented; none when the policy alone decided it. */
-  mandateId?: string;
+  mandate?: string;
 }
 
 type ToolFn = (args: Record<string, unknown>, ctx: GuardCallContext) => unknown | Promise<unknown>;
@@ -173,7 +173,7 @@ export function challengeEnd(ch: Pick<ChallengeGrant, 'exp'>): number | undefine
  * The runtime interceptor (PRD §5.3). Per guarded call, all spec mechanics
  * (§16.11 + §16.6 + §21.3): the mandate the call presents, if any → optional local
  * pre-flight (advisory, never authoritative) → verifier challenge → PoP over
- * `{mandate | policy, action, params, toolDigest}` (A6 binds THIS transaction) → verify, the
+ * `{mandate | policy, tool, params, toolDigest}` (A6 binds THIS transaction) → verify, the
  * organization's policy deciding first → execute / refuse. One guard per agent:
  * the mandate is chosen per call.
  */
@@ -243,15 +243,15 @@ export class ViaGuard {
   ): Promise<GuardCallOutcome<T>> {
     const checked = await this.check(tool, args, opts);
     if (!checked.proceed) {
-      throw new ViaDeniedError(checked.reason, checked.evaluations, checked.mandateId, checked.request, checked.outcome);
+      throw new ViaDeniedError(checked.reason, checked.evaluations, checked.mandate, checked.request, checked.outcome);
     }
-    const { decision, reason, evaluations, observed, mandateId, request } = checked;
+    const { decision, reason, evaluations, observed, mandate, request } = checked;
     return {
       decision,
       ...(decision === 'deny' ? { reason, observed } : {}),
       evaluations,
       ...(request ? { request } : {}),
-      ...(mandateId ? { mandateId } : {}),
+      ...(mandate ? { mandate } : {}),
       result: await this.execute<T>(args, impl, checked),
     };
   }
@@ -292,9 +292,9 @@ export class ViaGuard {
 
     // The decision to report against — the signed event when the verifier returned it, or the
     // id alone when the platform appends the signed event later (outbox).
-    const decisionId = outcome.event?.id ?? outcome.decisionEvent;
-    const mandateId = presented?.mandate.id;
-    const decided = { evaluations: outcome.evaluations, outcome, ...(mandateId ? { mandateId } : {}), ...(decisionId ? { decisionId } : {}) };
+    const decisionId = outcome.event?.id ?? outcome.viaEvent;
+    const mandate = presented?.mandate.id;
+    const decided = { evaluations: outcome.evaluations, outcome, ...(mandate ? { mandate } : {}), ...(decisionId ? { decisionId } : {}) };
     if (outcome.decision === 'allow') return { decision: 'allow', proceed: true, ...decided };
 
     const request = outcome.reason === 'mandate_required' ? await this.requestFor(tool, outcome) : undefined;
@@ -312,16 +312,16 @@ export class ViaGuard {
 
   /**
    * The second half of `call`: report what became of a call `check` let run, `error` when the tool failed. Takes the
-   * check itself, or its `decisionId` and `mandateId` kept by a hook that runs in another process.
+   * check itself, or its `decisionId` and `mandate` kept by a hook that runs in another process.
    *
-   * v0.4 §15.8.1 — a failure is reported as a code (`tool_error`, `tool_timeout`, `tool_refused`) and the error's
+   * v0.4 §15.8.1 — a failure is reported as a code (`tool_error`, `tool_timed_out`, `tool_refused`) and the error's
    * text is not sent at all: `reason` when the caller can tell which, else `failureReason(error)` reads it from the
    * error's shape.
    */
-  async settle(checked: Pick<GuardCheck, 'decisionId' | 'mandateId'>, result: { error?: unknown; reason?: ActionFailedReason } = {}): Promise<void> {
+  async settle(checked: Pick<GuardCheck, 'decisionId' | 'mandate'>, result: { error?: unknown; reason?: ActionFailedReason } = {}): Promise<void> {
     const { error, reason } = result;
-    if (error === undefined && reason === undefined) return this.report(checked.decisionId, checked.mandateId, 'completed');
-    return this.report(checked.decisionId, checked.mandateId, 'failed', reason ?? failureReason(error));
+    if (error === undefined && reason === undefined) return this.report(checked.decisionId, checked.mandate, 'completed');
+    return this.report(checked.decisionId, checked.mandate, 'failed', reason ?? failureReason(error));
   }
 
   /** What to ask a person for: the tool the refusal named and who may grant it, else what the source read of the policy. */
@@ -340,16 +340,16 @@ export class ViaGuard {
 
   /**
    * Two-phase, second phase: run the tool, then report the outcome — the
-   * decision event proved the authorization; ACTION_COMPLETED/FAILED proves
+   * decision event proved the authorization; CALL_COMPLETED/FAILED proves
    * what became of it. A tool error is reported as `failed` and RETHROWN
    * (the guard evidences failures, it does not swallow them). A crash between
    * execution and report leaves a decision event with no outcome — the visible
    * gap two-phase exists to expose.
    */
   private async execute<T>(args: Record<string, unknown>, impl: ToolFn, checked: GuardCheck): Promise<T> {
-    const { outcome, mandateId } = checked;
+    const { outcome, mandate } = checked;
     try {
-      const result = (await impl(args, { outcome, ...(mandateId ? { mandateId } : {}) })) as T;
+      const result = (await impl(args, { outcome, ...(mandate ? { mandate } : {}) })) as T;
       await this.settle(checked);
       return result;
     } catch (e) {
@@ -360,28 +360,28 @@ export class ViaGuard {
 
   /**
    * The outcome, under the authority the call was presented with: a fresh challenge, a fresh PoP. The proof binds
-   * `{ decisionEvent, outcome, error? }` (v0.4 §15.8) over `JCS({ mandate | policy, action: "report_outcome", params,
+   * `{ viaEvent, outcome, error? }` (v0.4 §15.8) over `JCS({ mandate | policy, tool: "report_outcome", params,
    * noTool: true })` (§15.3), and a failure's `error` is its code (§15.8.1), never the tool's text.
    */
-  private async report(decisionId: string | undefined, mandateId: string | undefined, outcome: AgentOutcomeKind, error?: ActionFailedReason): Promise<void> {
+  private async report(decisionId: string | undefined, mandate: string | undefined, outcome: AgentOutcomeKind, error?: ActionFailedReason): Promise<void> {
     if (!decisionId) return;
     const { verifier, agentDid, agentKey } = this.opts;
-    const reported = { decisionEvent: decisionId, outcome, ...(error ? { error } : {}), now: this.opts.now?.() };
+    const reported = { viaEvent: decisionId, outcome, ...(error ? { error } : {}), now: this.opts.now?.() };
     // Humanos holds the key: it challenges and signs the report itself.
     if (!agentKey) {
-      await verifier.reportOutcome({ agentDid, ...(mandateId ? { mandate: mandateId } : {}), ...reported });
+      await verifier.reportOutcome({ agentDid, ...(mandate ? { mandate: mandate } : {}), ...reported });
       return;
     }
     // Twice at most: a nonce past its end is never signed over and sent (§15.11); a new challenge is asked for.
     for (let asked = 0; asked < 2; asked++) {
-      const ch = await verifier.challenge({ agentDid, ...(mandateId ? { mandate: mandateId } : {}) });
+      const ch = await verifier.challenge({ agentDid, ...(mandate ? { mandate: mandate } : {}) });
       if ('refused' in ch) return;
       if (this.ended(ch)) continue;
-      const authority = this.authority(ch, mandateId);
+      const authority = this.authority(ch, mandate);
       if (!authority) return;
       const params = limitsOutcomeParams(decisionId, outcome, error);
       const signedFor = authority.mandate ? { mandate: authority.mandate } : { policy: authority.policy! };
-      const pop = await this.sign(agentKey, ch, limitsOutcomeActionHash(signedFor, 'report_outcome', params));
+      const pop = await this.sign(agentKey, ch, limitsOutcomeCallDigest(signedFor, 'report_outcome', params));
       if (this.ended(ch)) continue;
       await verifier.reportOutcome({ ...authority, ...reported, pop });
       return;
@@ -427,7 +427,7 @@ export class ViaGuard {
       const ch = agentKey ? await verifier.challenge({ agentDid, ...(mandate ? { mandate } : {}) }) : undefined;
       if (ch && !('refused' in ch) && this.ended(ch)) continue;
       // v0.4 §15.7.1 — one way to write a call: the tool by its key, its own inputs, the digest of its definition.
-      // §15.3 — `action` in the proof is the tool's key as the call names it (`stripe/create_refund`).
+      // §15.3 — `tool` in the proof is the tool's key as the call names it (`stripe/create_refund`).
       const tool = call.named?.key ?? call.tool;
       const params = call.args;
       // A tool the guard was not given names no definition, and the verifier refuses it as one that changed.
@@ -437,7 +437,7 @@ export class ViaGuard {
       if (!ch || 'refused' in ch) return { decision: 'deny', reason: ch ? ch.refused : 'pop_invalid', evaluations: [] };
       const authority = this.authority(ch, mandate);
       if (!authority) return { decision: 'deny', reason: 'mandate_required', evaluations: [] };
-      const hash = limitsActionHash(authority.mandate ? { mandate: authority.mandate } : { policy: authority.policy! }, tool, params, toolDigest);
+      const hash = limitsCallDigest(authority.mandate ? { mandate: authority.mandate } : { policy: authority.policy! }, tool, params, toolDigest);
       const pop = await this.sign(agentKey, ch, hash);
       if (this.ended(ch)) continue; // signing outlasted the nonce
       return verifier.verify({ ...authority, ...presented, pop });
@@ -463,15 +463,15 @@ export class ViaGuard {
     return ch.policy ? { agentDid, policy: ch.policy } : undefined;
   }
 
-  /** A PoP over one call's `action_hash`, signed through the key provider. */
-  private sign(agentKey: ViaAgentKey, ch: { aud: string; nonce: string }, action_hash: string): Promise<string> {
+  /** A PoP over one call's `call_digest`, signed through the key provider. */
+  private sign(agentKey: ViaAgentKey, ch: { aud: string; nonce: string }, call_digest: string): Promise<string> {
     return buildDelegatedPoP(
       {
         cnf: { jkt: jwkThumbprint(agentKey.publicJwk) },
         aud: ch.aud,
         nonce: ch.nonce,
         iat: Math.floor((this.opts.now?.() ?? new Date()).getTime() / 1000),
-        action_hash,
+        call_digest,
       },
       agentKey.sign,
     );

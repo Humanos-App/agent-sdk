@@ -33,7 +33,7 @@ export interface HumanosHeldKey {
 /**
  * For `registerAgent`: Humanos mints the agent's key and holds it, for an agent with no secure place to keep one
  * (v0.3 §16.14). Only under an agent key issued for this agent, never the organization's API key
- * (`custodial_needs_agent_key`). The agent key is bound to the agent it registers, and the choice is for good: an
+ * (`agent_key_required`). The agent key is bound to the agent it registers, and the choice is for good: an
  * agent that later holds its own key is a new agent, and its mandates stay with this one. Its guard takes no
  * `agentKey`.
  */

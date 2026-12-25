@@ -59,8 +59,8 @@ export interface LimitsTestDecision {
   tool: string;
   decision: VerifyOutcome['decision'];
   reason?: string;
-  /** The URN the answer carried as `decisionEvent`. */
-  decisionEvent: string;
+  /** The URN the answer carried as `viaEvent`. */
+  viaEvent: string;
   /** The mandate the decision was taken on, by its URN; none when the policy alone decided it. */
   mandate?: string;
   /** The digest of the definition the call named. */
@@ -69,9 +69,9 @@ export interface LimitsTestDecision {
 
 /** One outcome reported to the v0.4 test verifier. */
 export interface LimitsTestOutcome {
-  decisionEvent: string;
+  viaEvent: string;
   outcome: 'completed' | 'failed';
-  /** A failure's code as the agent sent it (v0.4 §15.8.1): `tool_error`, `tool_timeout` or `tool_refused`. */
+  /** A failure's code as the agent sent it (v0.4 §15.8.1): `tool_error`, `tool_timed_out` or `tool_refused`. */
   error?: string;
 }
 
@@ -96,7 +96,7 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
   const VERIFIER = 'did:web:verifier.test';
   const stamp = generateEd25519Key();
   const signer = { privateKey: stamp.privateKey, verificationMethod: 'did:web:humanos.test#key-1' };
-  const bound: BoundKey = { did: opts.agentDid, cnf: { jwk: opts.agentKey.publicJwk }, assurance: 'device', binding: 'self', verifiedAt: Date.now() };
+  const bound: BoundKey = { did: opts.agentDid, cnf: { jwk: opts.agentKey.publicJwk }, assurance: 'device', binding: 'self', verifiedAt: new Date().toISOString() };
   const version = { content: opts.policy, policyDigest: policyDigest(opts.policy as never) };
   // A tool the policy knows by name only (v0.4 §13.0) has its name for a definition, and nothing else.
   const definition = (tool: string) => opts.definitions[tool] ?? (opts.policy.tools[tool]?.nameOnly ? { name: parseToolKey(tool)?.name ?? tool } : null);
@@ -135,12 +135,12 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
           ...(opts.reviewEnforces !== undefined ? { reviewEnforces: opts.reviewEnforces } : {}),
         },
       );
-      const decisionEvent = `urn:via:event:${randomUUID()}`;
+      const viaEvent = `urn:via:event:${randomUUID()}`;
       decisions.push({
         tool,
         decision: result.decision,
         ...(result.reason ? { reason: result.reason } : {}),
-        decisionEvent,
+        viaEvent,
         ...(result.credentialId ? { mandate: result.credentialId } : {}),
         ...(toolDigest !== undefined ? { toolDigest } : {}),
       });
@@ -148,7 +148,7 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
       return {
         decision,
         evaluations,
-        decisionEvent,
+        viaEvent,
         policyDigest: digest,
         ...(reason ? { reason } : {}),
         ...(unset ? { unset } : {}),
@@ -163,25 +163,25 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
       };
     },
     reportOutcome: async (input) => {
-      const { decisionEvent, outcome, error, pop, mandate, policy } = input;
+      const { viaEvent, outcome, error, pop, mandate, policy } = input;
       if (!pop) throw new Error(NO_POP);
-      // §15.3 — a report names no tool: its proof is over `{ mandate | policy, action, params, noTool: true }`. One
+      // §15.3 — a report names no tool: its proof is over `{ mandate | policy, tool, params, noTool: true }`. One
       // signed without the fourth member does not match, and is refused.
       const proof = await verifyAgentBinding(
         {
           authorizedAgents: [bound],
           pop,
           verifier: VERIFIER,
-          ...(mandate ? { mandateId: mandate } : { policy }),
-          action: 'report_outcome',
-          params: limitsOutcomeParams(decisionEvent, outcome, error),
+          ...(mandate ? { mandate: mandate } : { policy }),
+          tool: 'report_outcome',
+          params: limitsOutcomeParams(viaEvent, outcome, error),
           noTool: true,
         },
         { validateNonce: (nonce) => (nonces.delete(nonce) ? 'ok' : 'nonce_invalid') },
       );
       if (!proof.ok) return { rejected: proof.reason ?? 'pop_invalid' };
-      if (!decisions.some((d) => d.decisionEvent === decisionEvent)) return { rejected: 'decision_not_found' };
-      outcomes.push({ decisionEvent, outcome, ...(error ? { error } : {}) });
+      if (!decisions.some((d) => d.viaEvent === viaEvent)) return { rejected: 'decision_not_found' };
+      outcomes.push({ viaEvent, outcome, ...(error ? { error } : {}) });
       return { recorded: {} };
     },
   };
@@ -191,7 +191,7 @@ export function createLimitsTestVerifier(opts: LimitsTestVerifierOptions): {
     const limits = limitsFromRequest(request, { definition });
     const mandate = stampMandate(
       buildLimitsMandate(
-        { subjectOrg: VERIFIER, grantor, authorizedDIDs: [VERIFIER], authorizedAgents: [bound], limits, review: { verdict: 'unavailable' }, validFrom: new Date(Date.now() - 1000).toISOString() },
+        { subjectOrg: VERIFIER, grantor, authorizedDids: [VERIFIER], authorizedAgents: [bound], limits, review: { verdict: 'unavailable' }, validFrom: new Date(Date.now() - 1000).toISOString() },
         { definition },
       ),
       signer,

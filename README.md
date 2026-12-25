@@ -84,7 +84,7 @@ try {
 An agent with no secure hardware, or with nowhere to keep a key file across restarts (a container that starts
 clean), can have Humanos hold its key. The client then runs on an **agent key**: an API key the
 organization issues for this one agent. The organization's own API key cannot do this, and is refused
-`custodial_needs_agent_key`.
+`agent_key_required`.
 
 ```ts
 import { createViaMcpClient, humanosHoldsKey, McpGuardVerifier, policyMandates, registerAgent, ViaGuard } from '@humanos-ai/agent-sdk';
@@ -126,11 +126,11 @@ The guard writes every call in v0.4's names:
 
 - `verify` carries `mandate` (the mandate's URN, when the call presents one) or `policy`, `tool` (the key), `params`
   (the tool's own inputs) and `toolDigest`, the digest of the definition the call was made from. The proof of
-  possession is over `JCS({ mandate | policy, action, params, toolDigest })`, `action` being the tool's key.
-- The answer names the event that recorded the decision as `decisionEvent`; `report_outcome` sends it back under the
-  same name. A report names no tool, so its proof is over `JCS({ mandate | policy, action: "report_outcome", params,
+  possession is over `JCS({ mandate | policy, tool, params, toolDigest })`, `action` being the tool's key.
+- The answer names the event that recorded the decision as `viaEvent`; `report_outcome` sends it back under the
+  same name. A report names no tool, so its proof is over `JCS({ mandate | policy, tool: "report_outcome", params,
   noTool: true })`, under the mandate or the policy the reported call was made under.
-- A failed call is reported as a code and nothing else: `tool_timeout` (an abort or a timeout), `tool_refused` (the
+- A failed call is reported as a code and nothing else: `tool_timed_out` (an abort or a timeout), `tool_refused` (the
   tool or its server declined: an MCP `isError` result, an HTTP 4xx) or `tool_error` (anything else), in the
   report's `error` (v0.4 §15.8.1). The tool's own message is never sent to Humanos: an event is signed for good, and
   an error can quote the input it failed on. It stays with you: the guard rethrows the tool's error as it was, and
@@ -192,8 +192,8 @@ try {
   const req = await requestMandate(client, did, {
     kind: 'limits',
     description: 'Refund order A-1, up to €40',
-    maxExecutions: 1,
-    tools: toolLimits(refundTool, [{ left: 'amount', operator: '<=', value: 40 }]), // refundTool: its key and definition
+    maxCalls: 1,
+    tools: toolLimits(refundTool, [{ left: 'amount', op: '<=', value: 40 }]), // refundTool: its key and definition
     contact,
   });
   show(req.consentCard.link); // the person approves on their own device
@@ -259,7 +259,7 @@ const policy: LimitsPolicy = {
   version: 1,
   default: 'deny',
   tools: {
-    'shop/pay': { effect: 'allow', digest: toolDefinitionDigest(PAY), rules: [buildRule([{ left: 'amount', operator: '<=', value: 100 }], PAY.inputSchema)] },
+    'shop/pay': { effect: 'allow', digest: toolDefinitionDigest(PAY), rules: [buildRule([{ left: 'amount', op: '<=', value: 100 }], PAY.inputSchema)] },
   },
 };
 const agentKey = await softwareKey();

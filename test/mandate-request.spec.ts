@@ -32,7 +32,7 @@ function connector(answers: Record<string, (args: Record<string, unknown>) => Vi
   return { client, calls };
 }
 
-const status = (phase: MandateStatus['phase']): MandateStatus => ({ mandateId: MANDATE, kind: 'limits', status: 'x', phase, boundAgentDids: [AGENT] });
+const status = (phase: MandateStatus['phase']): MandateStatus => ({ mandate: MANDATE, kind: 'limits', status: 'x', phase, boundAgentDids: [AGENT] });
 
 /** `mandate_status` answering the phases in order, the last one from then on. */
 const phases = (...list: MandateStatus['phase'][]) => {
@@ -45,15 +45,15 @@ describe('requestMandate, mandateStatus: the connector calls, typed', () => {
   // (apps/mcp `mcp.controller.spec.ts`, "as the agent SDK sends it") feeds it this same shape.
   it('requests a mandate of limits per tool: each tool by key with its hash and one rule per limit, the words and the number of calls', async () => {
     const refund = { name: 'create_refund', description: 'Refund a charge.', inputSchema: { type: 'object', properties: { amount: { type: 'number' } } } };
-    const { client, calls } = connector({ request_mandate: () => json({ requestId: 'r1', mandateId: MANDATE, status: 'PENDING' }) });
+    const { client, calls } = connector({ request_mandate: () => json({ requestId: 'r1', mandate: MANDATE, status: 'PENDING' }) });
 
     await requestMandate(client, AGENT, {
       kind: 'limits',
       contact: 'ana@acme.test',
       description: 'Refund order 1182 to the customer, up to 120 EUR',
-      maxExecutions: 1,
-      tools: toolLimits({ key: 'stripe/create_refund', definition: refund }, [{ left: 'amount', operator: '<=', value: 120 }]),
-      rules: [buildRule([{ left: 'agent.binding', operator: '==', value: 'attested' }])],
+      maxCalls: 1,
+      tools: toolLimits({ key: 'stripe/create_refund', definition: refund }, [{ left: 'amount', op: '<=', value: 120 }]),
+      rules: [buildRule([{ left: 'agent.binding', op: '==', value: 'attested' }])],
       name: 'Refund 1182',
       validUntil: new Date('2026-12-01T00:00:00.000Z'),
     });
@@ -66,15 +66,15 @@ describe('requestMandate, mandateStatus: the connector calls, typed', () => {
           did: AGENT,
           grantor: { contact: 'ana@acme.test' },
           description: 'Refund order 1182 to the customer, up to 120 EUR',
-          maxExecutions: 1,
+          maxCalls: 1,
           tools: {
             'stripe/create_refund': {
               digest: toolDefinitionDigest(refund),
-              rules: [{ conditions: [{ left: 'amount', operator: '<=', value: 120 }] }],
+              rules: [{ conditions: [{ left: 'amount', op: '<=', value: 120 }] }],
             },
           },
           // Built with `buildRule`, which also writes an expression: the request sends the conditions alone.
-          rules: [{ conditions: [{ left: 'agent.binding', operator: '==', value: 'attested' }] }],
+          rules: [{ conditions: [{ left: 'agent.binding', op: '==', value: 'attested' }] }],
           name: 'Refund 1182',
           validUntil: '2026-12-01T00:00:00.000Z',
         },
@@ -83,9 +83,9 @@ describe('requestMandate, mandateStatus: the connector calls, typed', () => {
   });
 
   it('names no person where one is signed in with the agent: the platform asks them', async () => {
-    const { client, calls } = connector({ request_mandate: () => json({ requestId: 'r1', mandateId: MANDATE, status: 'PENDING' }) });
+    const { client, calls } = connector({ request_mandate: () => json({ requestId: 'r1', mandate: MANDATE, status: 'PENDING' }) });
 
-    await requestMandate(client, AGENT, { kind: 'limits', description: 'Refund order 1182', maxExecutions: 1, tools: toolLimits({ key: 'stripe/create_refund' }) });
+    await requestMandate(client, AGENT, { kind: 'limits', description: 'Refund order 1182', maxCalls: 1, tools: toolLimits({ key: 'stripe/create_refund' }) });
 
     expect(calls[0]!.args).not.toHaveProperty('grantor');
     expect(calls[0]!.args).toMatchObject({ kind: 'limits', tools: { 'stripe/create_refund': { rules: [] } } });
@@ -94,11 +94,11 @@ describe('requestMandate, mandateStatus: the connector calls, typed', () => {
   it('asks where a mandate stands, and throws the connector refusal as McpVerifierError', async () => {
     const ok = connector({ mandate_status: () => json(status('ACTIVE')) });
     expect(await mandateStatus(ok.client, MANDATE)).toMatchObject({ phase: 'ACTIVE' });
-    expect(ok.calls[0]).toEqual({ name: 'mandate_status', args: { mandateId: MANDATE } });
+    expect(ok.calls[0]).toEqual({ name: 'mandate_status', args: { mandate: MANDATE } });
 
     const refused = connector({ request_mandate: () => ({ text: 'mandate request refused: tool_not_covered', isError: true }) });
     await expect(
-      requestMandate(refused.client, AGENT, { kind: 'limits', description: 'Refund order 1182', maxExecutions: 1, tools: toolLimits({ key: 'stripe/create_refund' }) }),
+      requestMandate(refused.client, AGENT, { kind: 'limits', description: 'Refund order 1182', maxCalls: 1, tools: toolLimits({ key: 'stripe/create_refund' }) }),
     ).rejects.toThrow(McpVerifierError);
   });
 });
@@ -108,7 +108,7 @@ describe('waitForMandate: a person answers in their own time', () => {
 
   /** A request whose consent link expires `inMs` from now. */
   const requested = (inMs: number): MandateRequested =>
-    ({ mandateId: MANDATE, consentCard: { expiresAt: new Date(Date.now() + inMs).toISOString() } }) as MandateRequested;
+    ({ mandate: MANDATE, consentCard: { expiresAt: new Date(Date.now() + inMs).toISOString() } }) as MandateRequested;
 
   it.each([
     ['approved', 'ACTIVE'],

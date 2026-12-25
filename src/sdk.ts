@@ -16,13 +16,13 @@ export {
 export type { Jwk, P256KeyPair } from '@humanos-ai/via-sdk';
 export { computeSRI } from '@humanos-ai/via-sdk';
 export { canonicalizeRFC8785 } from '@humanos-ai/via-sdk';
-export { buildPoP, actionHash, policyActionHash, decodePoP, verifyPoPSignature } from '@humanos-ai/via-sdk';
+export { buildPoP, callDigest, decodePoP, verifyPoPSignature } from '@humanos-ai/via-sdk';
 // v0.4 §15 — a call under a v0.4 policy: the digest of the definition it was made from, the proof that covers it, and
 // the rules a mandate request carries, each with the expression its conditions generate.
-export { limitsActionHash, limitsOutcomeActionHash, toolDefinitionDigest, nameOnlyDigest, buildRule, ruleExpression, toolKey, serverKey } from '@humanos-ai/via-sdk';
+export { limitsCallDigest, limitsOutcomeCallDigest, toolDefinitionDigest, nameOnlyDigest, buildRule, ruleExpression, toolKey, serverKey } from '@humanos-ai/via-sdk';
 export type { ToolDefinition, LimitCondition, LimitRule, LimitEvaluation, LimitsAuthority, MandateLimits, MandateTool, RequestedRule, Review, ReviewVerdict, CallLayerContext } from '@humanos-ai/via-sdk';
 // §2.1 — the params an outcome report's PoP binds; the verifier rebuilds them with the same function.
-export { limitsOutcomeParams, ACTION_FAILED_REASONS } from '@humanos-ai/via-sdk';
+export { limitsOutcomeParams, CALL_FAILED_REASONS } from '@humanos-ai/via-sdk';
 export type { AgentOutcomeKind } from '@humanos-ai/via-sdk';
 export { buildRegistrationProof } from '@humanos-ai/via-sdk';
 export type { PopPayload } from '@humanos-ai/via-sdk';

@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildLimitsMandate, generateEd25519Key, limitsFromRequest, policyDigest, stampMandate, verifyLimitsCall, type BoundKey } from '@humanos-ai/via-sdk';
 import { ViaDeniedError, ViaGuard, softwareKey } from '../src/index.js';
-import { buildRule, decodePoP, limitsActionHash, nameOnlyDigest, toolDefinitionDigest, type ViaMandateCredential } from '../src/sdk.js';
+import { buildRule, decodePoP, limitsCallDigest, nameOnlyDigest, toolDefinitionDigest, type ViaMandateCredential } from '../src/sdk.js';
 import { TEST_GRANTOR, createLimitsTestVerifier, type LimitsPolicy, type ToolDefinition } from '../src/testing.js';
 import type { ChallengeGrant, GuardTool, GuardVerifier, VerifyInput } from '../src/types.js';
 
@@ -29,14 +29,14 @@ const policy = (): LimitsPolicy => ({
   version: 2,
   default: 'deny',
   tools: {
-    'stripe/create_refund': { effect: 'mandate', digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: 'amount', operator: '<=', value: 5000 }], REFUND.inputSchema)], approvers: [TEST_GRANTOR] },
+    'stripe/create_refund': { effect: 'mandate', digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: 'amount', op: '<=', value: 5000 }], REFUND.inputSchema)], approvers: [TEST_GRANTOR] },
     'stripe/list_refunds': { effect: 'allow', digest: toolDefinitionDigest(LIST) },
     [BASH]: { effect: 'mandate', nameOnly: true, digest: nameOnlyDigest(BASH)!, approvers: [TEST_GRANTOR] },
   },
 });
 const limits = (tools: Record<string, { digest: string; rules: ReturnType<typeof buildRule>[] }>) => ({
   description: { text: 'Refund order 1182, up to 120 EUR', lang: 'en', author: 'agent' as const },
-  maxExecutions: 1,
+  maxCalls: 1,
   tools,
 });
 
@@ -74,7 +74,7 @@ describe('ViaGuard under a v0.4 policy (limits per tool)', () => {
 
   it("runs a call within the policy's and the mandate's limits, and refuses one over either", async () => {
     const { t, guard, hold } = await setup();
-    hold(t.grant(limits({ 'stripe/create_refund': { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: 'amount', operator: '<=', value: 120 }], REFUND.inputSchema)] } })));
+    hold(t.grant(limits({ 'stripe/create_refund': { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: 'amount', op: '<=', value: 120 }], REFUND.inputSchema)] } })));
     expect(await guard.call('create_refund', { amount: 100, order: '1182' }, () => 'refunded')).toMatchObject({ decision: 'allow', result: 'refunded' });
     expect((await guard.check('create_refund', { amount: 300 })).reason).toBe('rule_failed');
     expect((await guard.check('create_refund', { amount: 9000 })).reason).toBe('rule_failed');
@@ -115,7 +115,7 @@ describe('ViaGuard under a v0.4 policy (limits per tool)', () => {
   it('presents a tool known by name only, as a hook knows it', async () => {
     const { t, guard, hold } = await setup();
     expect(await guard.check('Bash', { command: 'ls' })).toMatchObject({ reason: 'mandate_required', request: { kind: 'limits', tool: BASH, approvers: [TEST_GRANTOR] } });
-    hold(t.grant({ description: { text: 'List the project files', lang: 'en', author: 'agent' }, maxExecutions: 1, tools: { [BASH]: { digest: nameOnlyDigest(BASH)!, rules: [] } } }));
+    hold(t.grant({ description: { text: 'List the project files', lang: 'en', author: 'agent' }, maxCalls: 1, tools: { [BASH]: { digest: nameOnlyDigest(BASH)!, rules: [] } } }));
     expect((await guard.check('Bash', { command: 'ls -la', timeout: 5 })).decision).toBe('allow');
   });
 
@@ -136,15 +136,15 @@ describe('asking a person for a mandate under a v0.4 policy', () => {
   it("builds one tool's part of a request: its key, the hash of its definition, and one rule per limit", async () => {
     const { toolLimits } = await import('../src/mcp/mandate-request.js');
     const asked = toolLimits(TOOLS.create_refund!, [
-      { left: 'amount', operator: '<=', value: 120 },
-      { left: 'order', operator: '==', value: '1182' },
+      { left: 'amount', op: '<=', value: 120 },
+      { left: 'order', op: '==', value: '1182' },
     ]);
     expect(asked).toEqual({
       'stripe/create_refund': {
         digest: toolDefinitionDigest(REFUND),
         rules: [
-          { conditions: [{ left: 'amount', operator: '<=', value: 120 }] },
-          { conditions: [{ left: 'order', operator: '==', value: '1182' }] },
+          { conditions: [{ left: 'amount', op: '<=', value: 120 }] },
+          { conditions: [{ left: 'order', op: '==', value: '1182' }] },
         ],
       },
     });
@@ -158,12 +158,12 @@ describe('asking a person for a mandate under a v0.4 policy', () => {
     const client = {
       initialize: async () => ({ serverInfo: { name: 'fake', version: '0' }, protocolVersion: '2025-06-18' }),
       listTools: async () => [],
-      callTool: async (name: string, args: Record<string, unknown> = {}) => (sent.push({ name, args }), { text: JSON.stringify({ mandateId: 'm1', status: 'PENDING' }), isError: false }),
+      callTool: async (name: string, args: Record<string, unknown> = {}) => (sent.push({ name, args }), { text: JSON.stringify({ mandate: 'm1', status: 'PENDING' }), isError: false }),
     };
-    const tools = toolLimits(TOOLS.create_refund!, [{ left: 'amount', operator: '<=', value: 120 }]);
-    await requestMandate(client as never, AGENT, { kind: 'limits', description: 'Refund order 1182, up to 120 EUR', maxExecutions: 1, tools });
-    await requestMandate(client as never, AGENT, { kind: 'limits', description: 'Refund order 1182', maxExecutions: 1, tools, contact: 'ana@example.com' });
-    expect(sent[0]).toEqual({ name: 'request_mandate', args: { kind: 'limits', did: AGENT, description: 'Refund order 1182, up to 120 EUR', maxExecutions: 1, tools } });
+    const tools = toolLimits(TOOLS.create_refund!, [{ left: 'amount', op: '<=', value: 120 }]);
+    await requestMandate(client as never, AGENT, { kind: 'limits', description: 'Refund order 1182, up to 120 EUR', maxCalls: 1, tools });
+    await requestMandate(client as never, AGENT, { kind: 'limits', description: 'Refund order 1182', maxCalls: 1, tools, contact: 'ana@example.com' });
+    expect(sent[0]).toEqual({ name: 'request_mandate', args: { kind: 'limits', did: AGENT, description: 'Refund order 1182, up to 120 EUR', maxCalls: 1, tools } });
     expect(sent[1]!.args).toMatchObject({ grantor: { contact: 'ana@example.com' } });
   });
 
@@ -171,7 +171,7 @@ describe('asking a person for a mandate under a v0.4 policy', () => {
   it('asks for the approval of one exact call by sending the call itself, with no tools and no number of uses', async () => {
     const { requestMandate } = await import('../src/mcp/mandate-request.js');
     const sent: Record<string, unknown>[] = [];
-    const client = { callTool: async (_name: string, args: Record<string, unknown> = {}) => (sent.push(args), { text: JSON.stringify({ mandateId: 'm1', status: 'PENDING' }), isError: false }) };
+    const client = { callTool: async (_name: string, args: Record<string, unknown> = {}) => (sent.push(args), { text: JSON.stringify({ mandate: 'm1', status: 'PENDING' }), isError: false }) };
     const call = { tool: 'stripe/create_refund', params: { amount: 600, order: '1182' } };
     await requestMandate(client as never, AGENT, { kind: 'limits', description: 'Refund 600 EUR of order 1182', call });
     expect(sent[0]).toEqual({ kind: 'limits', did: AGENT, description: 'Refund 600 EUR of order 1182', call });
@@ -183,9 +183,9 @@ describe('asking a person for a mandate under a v0.4 policy', () => {
     const { t, guard, hold } = await setup();
     const refused = await guard.check('create_refund', { amount: 100, order: '1182' });
     expect(refused.request).toEqual({ kind: 'limits', tool: 'stripe/create_refund', approvers: [TEST_GRANTOR] });
-    const tools = toolLimits(TOOLS.create_refund!, [{ left: 'amount', operator: '<=', value: 120 }]);
+    const tools = toolLimits(TOOLS.create_refund!, [{ left: 'amount', op: '<=', value: 120 }]);
     // The person accepts: the test verifier issues what a platform would.
-    hold(t.grant({ description: { text: 'Refund order 1182, up to 120 EUR', lang: 'en', author: 'agent' }, maxExecutions: 1, tools }));
+    hold(t.grant({ description: { text: 'Refund order 1182, up to 120 EUR', lang: 'en', author: 'agent' }, maxCalls: 1, tools }));
     expect(await guard.call('create_refund', { amount: 100, order: '1182' }, () => 'refunded')).toMatchObject({ decision: 'allow', result: 'refunded' });
   });
 });
@@ -196,7 +196,7 @@ describe('ViaGuard writes a call one way, whatever version a verifier names', ()
     const sent: { tool: string; params: unknown; toolDigest?: string }[] = [];
     const verifier: GuardVerifier = {
       challenge: () => ({ refused: 'unused' }),
-      verify: async (input) => (sent.push({ tool: input.tool, params: input.params, toolDigest: input.toolDigest }), { decision: 'allow', evaluations: [], decisionEvent: 'urn:via:event:1' }),
+      verify: async (input) => (sent.push({ tool: input.tool, params: input.params, toolDigest: input.toolDigest }), { decision: 'allow', evaluations: [], viaEvent: 'urn:via:event:1' }),
       reportOutcome: async () => ({ recorded: true }),
       ...over,
     };
@@ -231,14 +231,14 @@ describe('ViaGuard writes a call one way, whatever version a verifier names', ()
     const sent: VerifyInput[] = [];
     const verifier: GuardVerifier = {
       challenge: () => ({ nonce: 'n-1', aud: 'did:web:verifier.test', iat: 0, policy: 'urn:via:policy:acme', specVersion: '0.3' }) as ChallengeGrant,
-      verify: async (input) => (sent.push(input), { decision: 'allow', evaluations: [], decisionEvent: 'urn:via:event:1' }),
+      verify: async (input) => (sent.push(input), { decision: 'allow', evaluations: [], viaEvent: 'urn:via:event:1' }),
       reportOutcome: async () => ({ recorded: true }),
     };
     const guard = new ViaGuard({ agentKey: key, agentDid: AGENT, verifier, tools: (tool) => TOOLS[tool] });
     await guard.call('list_refunds', { limit: 5 }, () => 'ok');
     expect(sent[0]).toMatchObject({ tool: 'stripe/list_refunds', params: { limit: 5 }, toolDigest: toolDefinitionDigest(LIST) });
     const pop = decodePoP(sent[0]!.pop!);
-    expect(pop.ok && pop.payload?.action_hash).toBe(limitsActionHash({ policy: 'urn:via:policy:acme' }, 'stripe/list_refunds', { limit: 5 }, toolDefinitionDigest(LIST)));
+    expect(pop.ok && pop.payload?.call_digest).toBe(limitsCallDigest({ policy: 'urn:via:policy:acme' }, 'stripe/list_refunds', { limit: 5 }, toolDefinitionDigest(LIST)));
   });
 });
 
@@ -252,7 +252,7 @@ describe('one version: 0.4', () => {
   });
 
   // The protocol's own decision behind the guard, with a stamp this test holds: so it can sign a mandate marked "0.3".
-  it('a mandate marked "0.3" is refused `unsupported_spec_version`, and nothing runs', async () => {
+  it('a mandate marked "0.3" is refused `spec_version_unsupported`, and nothing runs', async () => {
     const key = await softwareKey();
     const VERIFIER = 'did:web:verifier.test';
     const stamp = generateEd25519Key();
@@ -260,7 +260,7 @@ describe('one version: 0.4', () => {
     const bound: BoundKey = { did: AGENT, cnf: { jwk: key.publicJwk }, assurance: 'device', binding: 'self', verifiedAt: Date.now() };
     const definition = (tool: string) => DEFS[tool] ?? null;
     const built = buildLimitsMandate(
-      { subjectOrg: VERIFIER, grantor: TEST_GRANTOR, authorizedDIDs: [VERIFIER], authorizedAgents: [bound], limits: limitsFromRequest(REFUND_LIMITS(), { definition }), review: { verdict: 'unavailable' }, validFrom: new Date(Date.now() - 1000).toISOString() },
+      { subjectOrg: VERIFIER, grantor: TEST_GRANTOR, authorizedDids: [VERIFIER], authorizedAgents: [bound], limits: limitsFromRequest(REFUND_LIMITS(), { definition }), review: { verdict: 'unavailable' }, validFrom: new Date(Date.now() - 1000).toISOString() },
       { definition },
     );
     const old = stampMandate({ ...built, specVersion: '0.3' } as unknown as ViaMandateCredential, signer);
@@ -293,7 +293,7 @@ describe('one version: 0.4', () => {
     expect(() => new ViaGuard({ agentKey: key, agentDid: AGENT, verifier, mandate: old })).toThrow(/0\.4/);
     const guard = new ViaGuard({ agentKey: key, agentDid: AGENT, verifier, tools: (tool) => TOOLS[tool], mandates: { mandateFor: () => ({ mandate: old }) } });
     let ran = 0;
-    await expect(guard.call('create_refund', { amount: 100 }, () => ran++)).rejects.toMatchObject({ reason: 'unsupported_spec_version' });
+    await expect(guard.call('create_refund', { amount: 100 }, () => ran++)).rejects.toMatchObject({ reason: 'spec_version_unsupported' });
     expect(ran).toBe(0);
   });
 });

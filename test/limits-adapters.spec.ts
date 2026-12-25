@@ -13,7 +13,7 @@ import { agentScene } from './harness/agent.js';
 
 const namedIn = (check: { mock: { calls: unknown[][] } }, i = 0) => (check.mock.calls[i]![2] as { named?: unknown }).named;
 const pending = (): PendingCalls => {
-  const held = new Map<string, { decisionId?: string; mandateId?: string }>();
+  const held = new Map<string, { decisionId?: string; mandate?: string }>();
   return { put: (id, c) => void held.set(id, c), take: (id) => held.get(id) };
 };
 

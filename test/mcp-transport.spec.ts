@@ -71,7 +71,7 @@ describe('the connection wrapper — a real MCP client and server, every call th
     expect(reached).toHaveLength(1);
     expect(reached[0]!.meta).toMatchObject({ [CALL_PROOF_META_KEY]: 'decision-token', [AGENT_RECORD_META_KEY]: 'record-token' });
     expect(decisions).toMatchObject([{ tool: 'support-desk/lookup_order', decision: 'allow' }]);
-    expect(outcomes).toEqual([{ decisionEvent: decisions[0]!.decisionEvent, outcome: 'completed' }]);
+    expect(outcomes).toEqual([{ viaEvent: decisions[0]!.viaEvent, outcome: 'completed' }]);
   });
 
   it('a local server (no https origin) gets no call proof', async () => {
@@ -95,7 +95,7 @@ describe('the connection wrapper — a real MCP client and server, every call th
     const r = (await client.callTool({ name: 'flaky_lookup', arguments: { order_id: 'A-1' } })) as Text;
     expect(r.isError).toBe(true);
     expect(textOf(r)).toBe('order store down');
-    expect(outcomes).toEqual([{ decisionEvent: decisions[0]!.decisionEvent, outcome: 'failed', error: 'tool_refused' }]);
+    expect(outcomes).toEqual([{ viaEvent: decisions[0]!.viaEvent, outcome: 'failed', error: 'tool_refused' }]);
   });
 
   it('calls in flight together are each settled against their own decision', async () => {
@@ -106,10 +106,10 @@ describe('the connection wrapper — a real MCP client and server, every call th
       client.callTool({ name: 'flaky_lookup', arguments: { order_id: 'A-3' } }),
     ]);
     expect(decisions).toHaveLength(3);
-    const byDecision = new Map(outcomes.map((o) => [o.decisionEvent, o.outcome]));
-    expect(new Set(decisions.map((d) => d.decisionEvent))).toEqual(new Set(byDecision.keys()));
+    const byDecision = new Map(outcomes.map((o) => [o.viaEvent, o.outcome]));
+    expect(new Set(decisions.map((d) => d.viaEvent))).toEqual(new Set(byDecision.keys()));
     const flaky = decisions.findIndex((d) => d.tool === 'support-desk/flaky_lookup');
-    expect(byDecision.get(decisions[flaky]!.decisionEvent!)).toBe('failed');
+    expect(byDecision.get(decisions[flaky]!.viaEvent!)).toBe('failed');
   });
 
   it('a call a framework hook already checked (runChecked) passes through unchecked: one check per call', async () => {

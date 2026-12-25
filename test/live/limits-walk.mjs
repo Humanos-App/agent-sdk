@@ -97,8 +97,8 @@ async function main() {
   }
   if (first.reason !== 'mandate_required') return;
 
-  let { mandateId } = state();
-  const known = mandateId ? await mandateStatus(agent.client, mandateId).catch(() => undefined) : undefined;
+  let { mandate } = state();
+  const known = mandate ? await mandateStatus(agent.client, mandate).catch(() => undefined) : undefined;
   if (!known || known.phase !== 'PENDING') {
     if (!env.HUMANOS_LIVE_CONTACT) {
       say('limits-walk: HUMANOS_LIVE_CONTACT is not set: nobody to ask');
@@ -108,18 +108,18 @@ async function main() {
       kind: 'limits',
       contact: env.HUMANOS_LIVE_CONTACT,
       description: 'Book the quarterly review in the team calendar, for up to 5 people',
-      maxExecutions: 1,
-      tools: toolLimits(named, [{ left: 'attendees', operator: '<=', value: 5 }]),
+      maxCalls: 1,
+      tools: toolLimits(named, [{ left: 'attendees', op: '<=', value: 5 }]),
     });
-    mandateId = asked.mandateId;
-    remember({ mandateId });
-    say(`asked      ${mandateId}  (reviewer: ${asked.consentCard?.reviewed ?? '?'})`);
+    mandate = asked.mandate;
+    remember({ mandate });
+    say(`asked      ${mandate}  (reviewer: ${asked.consentCard?.reviewed ?? '?'})`);
     if (asked.authorizeLink) say(`link       ${asked.authorizeLink}`);
-  } else say(`waiting    ${mandateId}  (asked on an earlier run)`);
+  } else say(`waiting    ${mandate}  (asked on an earlier run)`);
 
   say('');
   say(`NEXT: approve the request (the person asked was sent its link). Waiting up to ${WAIT_MS / 60_000} minutes…`);
-  const settled = await waitForMandate(agent.client, mandateId, { until: new Date(Date.now() + WAIT_MS) }).catch(
+  const settled = await waitForMandate(agent.client, mandate, { until: new Date(Date.now() + WAIT_MS) }).catch(
     (error) => ({ phase: `not settled (${error instanceof Error ? error.message : error})` }),
   );
   say(`approval   ${settled.phase}`);

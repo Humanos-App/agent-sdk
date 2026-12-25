@@ -14,7 +14,7 @@ it("the README's offline example allows within the limit and refuses over it", a
     version: 1,
     default: 'deny',
     tools: {
-      'shop/pay': { effect: 'allow', digest: toolDefinitionDigest(PAY), rules: [buildRule([{ left: 'amount', operator: '<=', value: 100 }], PAY.inputSchema)] },
+      'shop/pay': { effect: 'allow', digest: toolDefinitionDigest(PAY), rules: [buildRule([{ left: 'amount', op: '<=', value: 100 }], PAY.inputSchema)] },
     },
   };
   const agentKey = await softwareKey();

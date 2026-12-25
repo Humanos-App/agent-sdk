@@ -34,6 +34,6 @@ describe('Claude Agent SDK built-in tools, with no code: the settings hook gover
   it('an allowed Bash call runs, and its outcome is reported from the other hook process', async () => {
     const { scene, ran } = await runBash('allow');
     expect(ran).toBe(true);
-    expect(scene.outcomes).toEqual([{ decisionEvent: scene.decisions[0]!.decisionEvent, outcome: 'completed' }]);
+    expect(scene.outcomes).toEqual([{ viaEvent: scene.decisions[0]!.viaEvent, outcome: 'completed' }]);
   });
 });

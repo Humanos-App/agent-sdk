@@ -88,12 +88,12 @@ function humanos(held: StandinMandate[] = [SLACK_MANDATE, GMAIL_MANDATE], policy
     const set = policy[key.slice(key.lastIndexOf('/') + 1)];
     const effect = set ?? byDefault;
     const lane = { evaluations: [], ...(set ? {} : { unset: true }) };
-    if (effect === 'allow') return { decision: 'allow', ...lane, decisionEvent: `urn:via:event:p-${verified.length}` };
+    if (effect === 'allow') return { decision: 'allow', ...lane, viaEvent: `urn:via:event:p-${verified.length}` };
     if (effect === 'deny') return { decision: 'deny', reason: 'policy_denied', ...lane };
     const h = held.find((x) => x.mandate.id === args.mandate);
     if (!h || !(key in h.mandate.credentialSubject.mandate.tools)) return { decision: 'deny', reason: 'mandate_required', ...lane, tool: key, consent: 'person' };
     if (!h.allows(args.params as Record<string, unknown>)) return { decision: 'deny', reason: 'rule_failed', evaluations: [] };
-    return { decision: 'allow', evaluations: [], decisionEvent: `urn:via:event:d-${verified.length}` };
+    return { decision: 'allow', evaluations: [], viaEvent: `urn:via:event:d-${verified.length}` };
   };
   const access = (tool: string) => {
     const e = policy[tool];
@@ -231,13 +231,13 @@ describe('the governing proxy — ViaGuard in front of MCP servers', () => {
   it('decorateCall: what it returns rides the call as _meta — it is given the decision, and runs only for a call that will be sent', async () => {
     const seen: string[] = [];
     const { call, slack } = await setup({
-      decorateCall: ({ tool, mandateId, outcome }) => {
+      decorateCall: ({ tool, mandate, outcome }) => {
         seen.push(tool.upstreamName);
-        return { meta: { 'test.example/decision': { id: outcome.decisionEvent, decision: outcome.decision, mandateId } } };
+        return { meta: { 'test.example/decision': { id: outcome.viaEvent, decision: outcome.decision, mandate } } };
       },
     });
     await call('slack_send_message', { channel_id: 'C-OK', message: 'hi' });
-    expect(slack.metas).toEqual([{ 'test.example/decision': { id: 'urn:via:event:d-1', decision: 'allow', mandateId: 'urn:via:credential:slack' } }]);
+    expect(slack.metas).toEqual([{ 'test.example/decision': { id: 'urn:via:event:d-1', decision: 'allow', mandate: 'urn:via:credential:slack' } }]);
     // the arguments are the server's, untouched: what was added sits beside them
     expect(slack.journal).toEqual([{ tool: 'slack_send_message', args: { channel_id: 'C-OK', message: 'hi' } }]);
     await call('slack_send_message', { channel_id: 'C-GENERAL', message: 'hi' }); // denied
@@ -313,7 +313,7 @@ describe('a call the policy decides alone', () => {
     expect(slack.journal).toEqual([{ tool: 'slack_create_canvas', args: { title: 'Q4' } }]);
     expect(h.verified[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy', tool: 'slack/slack_create_canvas' });
     expect(h.verified[0]).not.toHaveProperty('mandate');
-    expect(h.reported[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy', outcome: 'completed', decisionEvent: 'urn:via:event:p-1' });
+    expect(h.reported[0]).toMatchObject({ policy: POLICY_URN, agentDid: 'did:web:humanos.tech:agent:proxy', outcome: 'completed', viaEvent: 'urn:via:event:p-1' });
   });
 
   it('a tool the policy sets nothing for gets its default: allowed, it runs', async () => {

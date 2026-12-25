@@ -25,7 +25,7 @@ interface RequestBounds {
   /** When it ends. */
   validUntil?: Date | string;
   /** How many calls it allows. */
-  maxExecutions?: number;
+  maxCalls?: number;
   /** Context the person sees under the name. */
   description?: string;
 }
@@ -36,13 +36,13 @@ export type MandateRequestInput =
    * (`toolLimits`), the words the person reads, and how many calls it is good for. `contact` is used only where no
    * person is signed in with the agent: Humanos sends the request to that person, whoever the agent names (§15.5).
    */
-  | (Omit<RequestBounds, 'contact' | 'maxExecutions' | 'description'> & {
+  | (Omit<RequestBounds, 'contact' | 'maxCalls' | 'description'> & {
       kind: 'limits';
       contact?: string;
       /** What the person is asked to allow, in plain words. Required: the limits are read against it. */
       description: string;
       /** How many calls it is good for. Required: a person never approves an unlimited number by an omission. */
-      maxExecutions: number;
+      maxCalls: number;
       /** The tools it covers, by their key in the policy, each with its limits. */
       tools: Record<string, RequestedTool>;
       /** Limits on every tool it covers, over the agent and its accreditation. */
@@ -55,7 +55,7 @@ export type MandateRequestInput =
    * key and the inputs it would be called with. Humanos pins every input and makes it good for one call. Where a
    * limit sent the call to a person, this is the only request that lifts it (`exact_call_required` otherwise).
    */
-  | (Omit<RequestBounds, 'contact' | 'maxExecutions' | 'description'> & {
+  | (Omit<RequestBounds, 'contact' | 'maxCalls' | 'description'> & {
       kind: 'limits';
       contact?: string;
       /** What the person is asked to allow, in plain words. */
@@ -74,7 +74,7 @@ export type MandateRequestInput =
  * An input is written by its bare name (`amount`), a condition on a list's items with `[]` (`tags[]`), and `in` with
  * one value is fine to send: the issuer signs it as `==` (§15.11).
  *
- * `toolLimits(tool, [{ left: 'amount', operator: '<=', value: 120 }, { left: 'order', operator: '==', value: '1182' }])`
+ * `toolLimits(tool, [{ left: 'amount', op: '<=', value: 120 }, { left: 'order', op: '==', value: '1182' }])`
  */
 export function toolLimits(tool: GuardTool, limits: LimitCondition[] = []): Record<string, RequestedTool> {
   const digest = tool.definition ? toolDefinitionDigest(tool.definition) : nameOnlyDigest(tool.key);
@@ -99,11 +99,11 @@ const PARAMS_KEPT = new Set(['agent', 'accreditation', 'context', 'checks']);
  * protocol dropped, which is refused here in words and never sent.
  */
 function wireCondition(condition: LimitCondition): LimitCondition {
-  const now = GONE_OPERATORS[condition.operator as string];
+  const now = GONE_OPERATORS[condition.op as string];
   if (now) {
     throw new TypeError(
-      `via: the operator ${JSON.stringify(condition.operator)} is gone (v0.4 §15.11): write the list's items on \`left\` with [], ` +
-        `{ left: ${JSON.stringify(/\[\]/.test(condition.left) ? condition.left : `${condition.left}[]`)}, operator: ${JSON.stringify(now)} }`,
+      `via: the operator ${JSON.stringify(condition.op)} is gone (v0.4 §15.11): write the list's items on \`left\` with [], ` +
+        `{ left: ${JSON.stringify(/\[\]/.test(condition.left) ? condition.left : `${condition.left}[]`)}, op: ${JSON.stringify(now)} }`,
     );
   }
   if (!condition.left.startsWith('params.')) return condition;
@@ -117,10 +117,8 @@ const conditionsOnly = (rule: RequestedRule): RequestedRule => ({ conditions: ru
 /** What `request_mandate` answers: the mandate, still pending, and the card to show the person. */
 export interface MandateRequested {
   requestId: string;
-  /** The mandate's URN, as the connector names it today. */
-  mandateId: string;
-  /** The same, from a connector that names a pointer after what it points at (v0.4 §15.8): read first when present. */
-  mandate?: string;
+  /** The mandate's URN. */
+  mandate: string;
   status: 'PENDING';
   grantor: string;
   /** The consent link, when the platform includes it: hand it to the person. */
@@ -141,7 +139,7 @@ export interface MandateRequested {
 
 /** Where a requested mandate stands. */
 export interface MandateStatus {
-  mandateId: string;
+  mandate: string;
   kind: 'limits';
   /** The spec's status (v0.3 §0.10.1). */
   status: string;
@@ -183,13 +181,13 @@ export function requestMandate(client: ViaMcpClient, did: string, input: Mandate
       ...(validUntil ? { validUntil: iso(validUntil) } : {}),
     });
   }
-  const { contact, validUntil, description, maxExecutions, tools, rules, name } = input;
+  const { contact, validUntil, description, maxCalls, tools, rules, name } = input;
   return call<MandateRequested>(client, 'request_mandate', {
     kind: 'limits',
     did,
     ...(contact ? { grantor: { contact } } : {}),
     description,
-    maxExecutions,
+    maxCalls,
     // §15.4 — a request carries each rule's conditions and nothing else: Humanos generates what runs from them.
     // §15.2 — per tool the `digest` of its definition (and a capability's `version`), and nothing more.
     tools: Object.fromEntries(
@@ -202,8 +200,8 @@ export function requestMandate(client: ViaMcpClient, did: string, input: Mandate
 }
 
 /** Where a requested mandate stands (the connector's `mandate_status`). */
-export function mandateStatus(client: ViaMcpClient, mandateId: string): Promise<MandateStatus> {
-  return call<MandateStatus>(client, 'mandate_status', { mandateId });
+export function mandateStatus(client: ViaMcpClient, mandate: string): Promise<MandateStatus> {
+  return call<MandateStatus>(client, 'mandate_status', { mandate });
 }
 
 export interface WaitForMandateOptions {
@@ -230,13 +228,13 @@ export async function waitForMandate(
   requested: MandateRequested | string,
   opts: WaitForMandateOptions = {},
 ): Promise<MandateStatus> {
-  const mandateId = typeof requested === 'string' ? requested : (requested.mandate ?? requested.mandateId);
+  const mandate = typeof requested === 'string' ? requested : requested.mandate;
   const expires = typeof requested === 'string' ? Infinity : Date.parse(requested.consentCard.expiresAt);
   const deadline = opts.until !== undefined ? Date.parse(iso(opts.until)) : Math.min(expires, Date.now() + WAIT_DEFAULT_MS);
   const everyMs = opts.everyMs ?? 3_000;
   for (;;) {
     opts.signal?.throwIfAborted();
-    const status = await mandateStatus(client, mandateId);
+    const status = await mandateStatus(client, mandate);
     if (status.phase !== 'PENDING' || Date.now() >= deadline) return status;
     opts.onPending?.(status);
     await _sleep(Math.min(everyMs, Math.max(0, deadline - Date.now())), opts.signal);

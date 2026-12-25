@@ -44,7 +44,7 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
   });
 
   it('verify: names the agent and sends the mandate ID, NEVER the mandate', async () => {
-    const { client, calls } = fakeClient({ verify: json({ decision: 'allow', evaluations: [], decisionEvent: 'urn:e1' }) });
+    const { client, calls } = fakeClient({ verify: json({ decision: 'allow', evaluations: [], viaEvent: 'urn:e1' }) });
     const out = await new McpGuardVerifier(client).verify({
       agentDid: AGENT,
       mandate: mandate.id,
@@ -54,7 +54,7 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
       toolDigest: 'sha256-abc',
     });
     expect(out.decision).toBe('allow');
-    expect(out.decisionEvent).toBe('urn:e1');
+    expect(out.viaEvent).toBe('urn:e1');
     // `params` travel exactly as the guard hashed them: the tool's own inputs.
     expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandate: mandate.id, tool: 'loads/book_load', params: { rate_usd: 900 }, pop: 'eyJ.pop.sig', toolDigest: 'sha256-abc' });
   });
@@ -66,24 +66,24 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
     });
     const v = new McpGuardVerifier(client);
     expect(await v.verify({ agentDid: AGENT, policy: 'urn:via:policy:p', tool: 't', params: { tool: 't' }, pop: 'p' })).toMatchObject({ reason: 'policy_denied' });
-    await v.reportOutcome({ agentDid: AGENT, policy: 'urn:via:policy:p', decisionEvent: 'urn:d', outcome: 'completed', pop: 'p' });
+    await v.reportOutcome({ agentDid: AGENT, policy: 'urn:via:policy:p', viaEvent: 'urn:d', outcome: 'completed', pop: 'p' });
     expect(calls).toEqual([
       { name: 'verify', args: { agentDid: AGENT, policy: 'urn:via:policy:p', tool: 't', params: { tool: 't' }, pop: 'p' } },
-      { name: 'report_outcome', args: { agentDid: AGENT, policy: 'urn:via:policy:p', decisionEvent: 'urn:d', outcome: 'completed', pop: 'p' } },
+      { name: 'report_outcome', args: { agentDid: AGENT, policy: 'urn:via:policy:p', viaEvent: 'urn:d', outcome: 'completed', pop: 'p' } },
     ]);
   });
 
   it('verify and report with no pop when Humanos holds the key: no `pop` field at all (v0.3 §16.14)', async () => {
     const { client, calls } = fakeClient({
-      verify: json({ decision: 'allow', evaluations: [], decisionEvent: 'urn:d' }),
+      verify: json({ decision: 'allow', evaluations: [], viaEvent: 'urn:d' }),
       report_outcome: json({ recorded: 'urn:o' }),
     });
     const v = new McpGuardVerifier(client);
     await v.verify({ agentDid: AGENT, mandate: mandate.id, tool: 't', params: { tool: 't' } });
-    await v.reportOutcome({ agentDid: AGENT, decisionEvent: 'urn:d', outcome: 'completed' });
+    await v.reportOutcome({ agentDid: AGENT, viaEvent: 'urn:d', outcome: 'completed' });
     expect(calls).toEqual([
       { name: 'verify', args: { agentDid: AGENT, mandate: mandate.id, tool: 't', params: { tool: 't' } } },
-      { name: 'report_outcome', args: { agentDid: AGENT, decisionEvent: 'urn:d', outcome: 'completed' } },
+      { name: 'report_outcome', args: { agentDid: AGENT, viaEvent: 'urn:d', outcome: 'completed' } },
     ]);
   });
 
@@ -97,15 +97,15 @@ describe('McpGuardVerifier — the GuardVerifier over the connector', () => {
   it('a tool refusal (isError) on report THROWS, with the reason', async () => {
     const { client } = fakeClient({ report_outcome: refusal('mandate verification requires an organization API key') });
     await expect(
-      new McpGuardVerifier(client).reportOutcome({ agentDid: AGENT, mandate: mandate.id, decisionEvent: 'urn:e1', outcome: 'completed', pop: 'p' }),
+      new McpGuardVerifier(client).reportOutcome({ agentDid: AGENT, mandate: mandate.id, viaEvent: 'urn:e1', outcome: 'completed', pop: 'p' }),
     ).rejects.toThrow(/organization API key/);
   });
 
   it('reportOutcome: forwards the two-phase params the guard hashed', async () => {
     const { client, calls } = fakeClient({ report_outcome: json({ recorded: { id: 'urn:e2' } }) });
-    const r = await new McpGuardVerifier(client).reportOutcome({ agentDid: AGENT, mandate: mandate.id, decisionEvent: 'urn:e1', outcome: 'failed', error: 'boom', pop: 'p' });
+    const r = await new McpGuardVerifier(client).reportOutcome({ agentDid: AGENT, mandate: mandate.id, viaEvent: 'urn:e1', outcome: 'failed', error: 'boom', pop: 'p' });
     expect(r).toEqual({ recorded: { id: 'urn:e2' } });
-    expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandate: mandate.id, decisionEvent: 'urn:e1', outcome: 'failed', error: 'boom', pop: 'p' });
+    expect(calls[0]!.args).toEqual({ agentDid: AGENT, mandate: mandate.id, viaEvent: 'urn:e1', outcome: 'failed', error: 'boom', pop: 'p' });
   });
 
   it('getMandates: hands the guard each held mandate, and nothing else the connector sends with it', async () => {
@@ -258,7 +258,7 @@ describe('the connector under a v0.4 policy (limits per tool)', () => {
       policy: { id: 'urn:via:policy:p', version: 2, default: 'mandate' },
       rules: [],
       tools: [
-        { tool: 'create_refund', service: 'Stripe', key: KEY, access: 'mandate', digest: 'sha256-x', rules: [{ conditions: [{ left: 'amount', operator: '<=', value: 100 }] }], oneCall: true },
+        { tool: 'create_refund', service: 'Stripe', key: KEY, access: 'mandate', digest: 'sha256-x', rules: [{ conditions: [{ left: 'amount', op: '<=', value: 100 }] }], oneCall: true },
         { tool: 'create_refund', service: 'Adyen', key: 'adyen/create_refund', access: 'allow', digest: 'sha256-y', rules: [] },
       ],
     };

@@ -42,8 +42,8 @@ export type ClaudeHooks = Partial<Record<string, HookMatcher[]>>;
 
 /** Where a checked call waits for its outcome: in memory for `gate`, in a file for the command hook. */
 export interface PendingCalls {
-  put(toolUseId: string, checked: Pick<GuardCheck, 'decisionId' | 'mandateId'>): void | Promise<void>;
-  take(toolUseId: string): Pick<GuardCheck, 'decisionId' | 'mandateId'> | undefined | Promise<Pick<GuardCheck, 'decisionId' | 'mandateId'> | undefined>;
+  put(toolUseId: string, checked: Pick<GuardCheck, 'decisionId' | 'mandate'>): void | Promise<void>;
+  take(toolUseId: string): Pick<GuardCheck, 'decisionId' | 'mandate'> | undefined | Promise<Pick<GuardCheck, 'decisionId' | 'mandate'> | undefined>;
 }
 
 /** A `PreToolUse` deny, with the words the model reads. */
@@ -84,8 +84,8 @@ export function claudeHooks(
       if (v.mcp.checks(service, tool)) return {}; // the proxy in front of that server checks it
       const call = await checkCall(v, tool, (input.tool_input ?? {}) as Record<string, unknown>, guardTool(service, tool, declaredOf(service, tool)), refetchOf(service, tool));
       if (!call.ok) return denyCall(call.message);
-      const { decisionId, mandateId } = call.checked;
-      if (input.tool_use_id) await pending.put(input.tool_use_id, { ...(decisionId ? { decisionId } : {}), ...(mandateId ? { mandateId } : {}) });
+      const { decisionId, mandate } = call.checked;
+      if (input.tool_use_id) await pending.put(input.tool_use_id, { ...(decisionId ? { decisionId } : {}), ...(mandate ? { mandate } : {}) });
       return {}; // allowed by Humanos: the agent's own permissions still decide
     },
     async postToolUse(input: ClaudeHookInput): Promise<ClaudeHookOutput> {

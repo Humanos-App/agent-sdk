@@ -15,7 +15,7 @@ import type { BoundKey, ChainAudit, ViaActorSubject, ViaEvent } from './sdk.js';
  */
 export interface MockActorCopy {
   subject: ViaActorSubject;
-  chain: { genesisEvent: string; headEvent: string; sequence: number };
+  chain: { genesisEventDigest: string; headEventDigest: string; sequence: number };
   supersedes: string | null;
   validFrom: string;
   validUntil?: string;
@@ -65,8 +65,8 @@ export class MiniPlatformClient {
     return this.post('/api/join', { name, cnf: { jwk: key.publicJwk }, evidence, regNonce });
   }
 
-  revoke(mandateId: string, reason: string): Promise<{ revoked: string }> {
-    return this.post('/api/revoke', { mandateId, reason });
+  revoke(mandate: string, reason: string): Promise<{ revoked: string }> {
+    return this.post('/api/revoke', { mandate, reason });
   }
 
   // ── v0.3 actor lifecycle (agent-side self-service) ─────────────────────────
@@ -99,11 +99,11 @@ export class MiniPlatformClient {
 
   // ── chain reads ────────────────────────────────────────────────────────────
 
-  chain(mandateId: string): Promise<{ chain: ViaEvent[] }> {
-    return this.get(`/api/chain/${encodeURIComponent(mandateId)}`);
+  chain(mandate: string): Promise<{ chain: ViaEvent[] }> {
+    return this.get(`/api/chain/${encodeURIComponent(mandate)}`);
   }
 
-  audit(mandateId: string): Promise<ChainAudit> {
-    return this.get(`/api/audit/${encodeURIComponent(mandateId)}`);
+  audit(mandate: string): Promise<ChainAudit> {
+    return this.get(`/api/audit/${encodeURIComponent(mandate)}`);
   }
 }
